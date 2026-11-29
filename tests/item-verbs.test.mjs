@@ -782,8 +782,8 @@ test("create: a text the edit guards refuse exits 1 with the guard's words, bare
     ],
     [
       ["initiative", "Better search"],
-      ini.replace(outcome, `${outcome}\nDone already.\n`),
-      /the Outcome is written by gates/,
+      ini.replace(outcome, `${outcome}\n- 2026-11-29 accepted: decided by hand\n`),
+      /keeps the decision lines that Accept, Reject and Defer write/,
     ],
     [["story", "PS-X", "Faster login"], `Words above the sections.\n\n${story}`, /must start with a `## ` section/],
     [

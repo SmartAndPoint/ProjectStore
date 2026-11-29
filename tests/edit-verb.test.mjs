@@ -376,6 +376,43 @@ test("edit: an initiative's Outcome is kept, and a text that starts with a title
   await refuses(fx, STORY, (b) => `# New title\n\n${b}`, /title/);
 });
 
+// [edit#5] As amended 2026-11-29: an initiative's Outcome is the person's own text but for its decision lines.
+test("edit: free text in an initiative's Outcome is written; a decision line added, changed or removed is refused, in en and ru", () => {
+  const dec = "- 2026-11-20 accepted: worth it";
+  for (const h of ["## Outcome", "## Итог"]) {
+    const was = `## Problem\n\nx\n\n${h}\n\n${dec}\n`;
+    assert.equal(
+      guardEdit(
+        "initiative",
+        `## Problem\n\nx\n\n${h}\n\n<!-- hint -->\n`,
+        `## Problem\n\nx\n\n${h}\n\nThe system serves many tenants.\n`,
+      ),
+      null,
+      `${h}: free text in an empty Outcome`,
+    );
+    assert.equal(
+      guardEdit("initiative", was, `## Problem\n\nx\n\n${h}\n\nOur own words.\n\n${dec}\n`),
+      null,
+      `${h}: text beside a decision`,
+    );
+    assert.equal(
+      guardEdit("initiative", was, `## Problem\n\nx\n\n${h}\n\n${dec}\n- 2026-11-29 rejected: forged\n`)?.part,
+      "initiative_outcome",
+      `${h}: added`,
+    );
+    assert.match(
+      guardEdit("initiative", was, `## Problem\n\nx\n\n${h}\n\n- 2026-11-20 accepted: reworded\n`)?.error || "",
+      /changes one/,
+      `${h}: changed`,
+    );
+    assert.match(
+      guardEdit("initiative", was, `## Problem\n\nx\n\n${h}\n\nnothing\n`)?.error || "",
+      /removes one/,
+      `${h}: removed`,
+    );
+  }
+});
+
 // [edit#5]
 test("edit: unchecking a criterion and changing an epic's Stories row are written (edge)", async () => {
   assert.equal(
