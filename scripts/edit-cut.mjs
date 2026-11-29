@@ -122,7 +122,20 @@ function within(next, was) {
 
 // What gates and verbs own in each kind (contract 5): a section kept as it is,
 // and sections whose checked items a text may not add to or change.
-const KEPT = { story: ["status_log"], epic: [], initiative: ["initiative_outcome"], adr: [], spec: [], research: [] };
+const KEPT = { story: ["status_log"], epic: [], initiative: [], adr: [], spec: [], research: [] };
+// An initiative's Outcome is the person's own text, but for the decision lines
+// the initiative verb appends (`- YYYY-MM-DD accepted|rejected|deferred: <why>`):
+// those are kept as they are, in their order (the edit spec, contract 5, as
+// amended 2026-11-29).
+const DECISION_LINE = /^\s*[-*+]\s+\d{4}-\d{2}-\d{2}\s+(?:accepted|rejected|deferred)\b/i;
+const decisionLines = (body) => {
+  const s = sectionOf(normalise(body), "initiative_outcome");
+  return s === null
+    ? []
+    : linesOutsideFences(s)
+        .filter((l) => DECISION_LINE.test(l))
+        .map((l) => l.trim());
+};
 const CHECKED = {
   story: ["acceptance"],
   epic: ["expected_results"],
@@ -156,6 +169,15 @@ export function guardEdit(type, was, next) {
       error:
         "The text holds a \"Last updated\" line, which is the file's own foot and the gates' to write. Remove it from the text.",
     };
+  if (type === "initiative") {
+    const had = decisionLines(was);
+    const has = decisionLines(text);
+    if (had.join("\n") !== has.join("\n"))
+      return {
+        part: "initiative_outcome",
+        error: `The Outcome section keeps the decision lines that Accept, Reject and Defer write (such as "- 2026-11-29 accepted: why"), and this text ${has.length > had.length ? "adds one" : has.length < had.length ? "removes one" : "changes one"}. Write anything else in that section, but leave those lines as they are; to decide, use Accept, Reject or Defer.`,
+      };
+  }
   for (const id of KEPT[type] || [])
     if (sectionText(was, id) !== sectionText(text, id))
       return {
