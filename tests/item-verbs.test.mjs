@@ -513,18 +513,15 @@ test("create: with a session id, the record holds the story with no before and i
   assert.equal(r.code, 0, r.err);
   const v = await cli(fx.proj, ["reviewed", "epics/PS-X/stories/story-t.md", "--write"], { sid: "s1" });
   assert.equal(v.code, 0, v.err);
+  // The record keeps its events in no order (readEvents): compared as a set.
   const events = readEvents(fx.proj, "s1");
-  const seen = events.map((e) => [e.rel, e.tool, e.before ?? null]);
   assert.deepEqual(
-    seen.map(([rel, tool]) => [rel, tool]),
-    [
-      ["epics/PS-X/stories/story-t.md", "create"],
-      ["epics/PS-X/epic.md", "create"],
-      ["epics/PS-X/stories/story-t.md", "reviewed"],
-    ],
+    events.map((e) => `${e.tool} ${e.rel}`).sort(),
+    ["create epics/PS-X/epic.md", "create epics/PS-X/stories/story-t.md", "reviewed epics/PS-X/stories/story-t.md"],
     JSON.stringify(events),
   );
-  assert.equal(seen[0][2], null, "the new file has no before");
+  const made = events.find((e) => e.tool === "create" && e.rel === "epics/PS-X/stories/story-t.md");
+  assert.equal(made.before ?? null, null, "the new file has no before");
 });
 
 // [create#5]
