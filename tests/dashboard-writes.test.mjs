@@ -1318,7 +1318,7 @@ test("dashboard writes: while write.can is true, a body that is no JSON object o
     const bodies = [
       [
         JSON.stringify({ verb: "groom" }),
-        /not a verb the page may run \(write\.verbs: move, handover, rank, edit-doc, create-initiative, create-epic, create-story, initiative-decide, initiative-fields, epic-initiative, epic-unlink\)/,
+        /not a verb the page may run \(write\.verbs: move, handover, assign, assign-clear, rank, edit-doc, create-initiative, create-epic, create-story, initiative-decide, initiative-fields, epic-initiative, epic-unlink\)/,
       ],
       [JSON.stringify({}), /not a verb the page may run/],
       [
@@ -1659,6 +1659,8 @@ test("dashboard writes: write.verbs holds only verbs the core has, each a writin
     [
       "move",
       "handover",
+      "assign",
+      "assign-clear",
       "rank",
       "edit-doc",
       "create-initiative",
@@ -1669,7 +1671,7 @@ test("dashboard writes: write.verbs holds only verbs the core has, each a writin
       "epic-initiative",
       "epic-unlink",
     ],
-    "the page offers move, handover, rank, the editor's save, New's three creates, and the initiative and epic rows",
+    "the page offers move, handover, the assign rows, rank, the editor's save, New's three creates, and the initiative and epic rows",
   );
   for (const entry of WRITE_VERBS) {
     // [dashboard-editor#9] edit-doc is the core's edit verb; its text reaches it as --from <file>.
@@ -1718,19 +1720,36 @@ test("dashboard writes: write.verbs holds only verbs the core has, each a writin
     // value after it is that field's: each form starts with one such word.
     // [dashboard-create#1] A lead word (create's kind) is a literal word no
     // field gives: it picks the form that starts with it.
-    const usage = call.lead ? row.usage.find((u) => u.split(" ")[0] === call.lead) : row.usage[0];
+    // [dashboard-assign#1] A fixed flag (assign-clear's --clear) picks the form that names it,
+    // and counts as one word of it given.
+    const flags = Object.entries(call.set || {})
+      .filter(([, v]) => v === true)
+      .map(([k]) => `--${k}`);
+    const usage = call.lead
+      ? row.usage.find((u) => u.split(" ")[0] === call.lead)
+      : flags.length
+        ? row.usage.find((u) => flags.every((fl) => u.split(" ").includes(fl)))
+        : row.usage[0];
     if (call.lead) assert.ok(usage, `${row.verb} has a form that starts with ${call.lead}`);
+    if (flags.length) assert.ok(usage, `${row.verb} has a form that names ${flags.join(" ")}`);
     // [dashboard-initiative#1] An optional word of the form ([<decision>]) may be given or not.
     const words = usage ? usage.split(" ") : [];
-    const given = call.positionals.length + (call.word ? 2 : 0) + (call.lead ? 1 : 0);
+    const given = call.positionals.length + (call.word ? 2 : 0) + (call.lead ? 1 : 0) + flags.length;
     assert.ok(
       given >= words.filter((x) => !x.startsWith("[")).length && given <= words.length,
       `${entry.verb}'s positionals`,
     );
     // [dashboard-initiative#1] A fixed option (epic-unlink's --initiative=) is an option that takes a value.
-    for (const name of Object.keys(call.set || {})) {
+    // [dashboard-assign#1] A fixed `true` (assign-clear's --clear) is a flag of the verb that takes none.
+    for (const [name, value] of Object.entries(call.set || {})) {
       const o = row.options.find((x) => x.name === name);
-      assert.ok(o && typeof o.arg === "string", `--${name}, fixed for ${entry.verb}, is an option that takes a value`);
+      if (value === true)
+        assert.ok(o && o.arg === false, `--${name}, fixed for ${entry.verb}, is a flag with no value`);
+      else
+        assert.ok(
+          o && typeof o.arg === "string",
+          `--${name}, fixed for ${entry.verb}, is an option that takes a value`,
+        );
     }
     if (call.word)
       assert.deepEqual(
@@ -2083,6 +2102,13 @@ test("dashboard writes: with every manifest's session id and project variable an
     const h = await writer.action(handover());
     assert.equal(h.status, 200, JSON.stringify(h.body));
     assert.equal(h.body.write.batch.commits, 2, "the handover is the batch's second commit");
+    // [dashboard-assign#1] as amended 2026-12-03: assign, under the same variables.
+    const a = await writer.action({
+      verb: "assign",
+      fields: { story: "PS-X/story-a", to: "Cid", reason: "Bea is away" },
+    });
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    assert.equal(a.body.write.batch.commits, 3, "the assign is the batch's third commit");
     assert.equal(treeHash(w.repo), bound, "the bound checkout is byte-identical");
     for (const dir of [w.project, writer.paths.binding]) {
       const sessions = stateDir(dir);

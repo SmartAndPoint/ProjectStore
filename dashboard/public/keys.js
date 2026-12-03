@@ -219,6 +219,7 @@ const KEYS = [
   ["C", "New: add an initiative, an epic or a story"],
   ["T", "Move the current story to ToDo"],
   ["B", "Send the current story back to the backlog"],
+  ["A", "Assign the current story in ToDo to a person or an agent"],
   ["E", "Edit the current item's text"],
   ["R", "Read the vault again"],
   ["?", "This list"],
@@ -316,6 +317,7 @@ document.addEventListener("keydown", (e) => {
     if (lvl) (done(), openPalette(lvl));
   } else if (k === "t") (done(), moveKey("todo"));
   else if (k === "b") (done(), moveKey("planned"));
+  else if (k === "a") (done(), writeUi.assignKey(currentItem()?.kind === "story" ? currentItem().it : null));
   else if (k === "e") (done(), editKey());
   else if (k === "r") (done(), ui.view === "reports" && reportsUi.again(), load());
 });

@@ -332,6 +332,8 @@ test("dashboard page: the page imports only the core modules the spec lists, and
     "attachment.mjs",
     // New in the item panel (dashboard-new): a new item's template.
     "draft.mjs",
+    // The assign rows (dashboard-assign): the assign verb's places and the load it counts.
+    "assign-rules.mjs",
   ]);
   const seen = new Set();
   let size = 0;
@@ -1478,7 +1480,7 @@ test("dashboard page: a card dropped on the ToDo column opens that move's dialog
   assert.ok(!col.classes.has("drop-ok") && !col.classes.has("drop-over"), "the highlight is gone after the drop");
 });
 
-test("dashboard page: on a board with lanes a ToDo cell of another lane takes no drop and says why, and the reason goes when the drag ends", () => {
+test("dashboard page: on a board with lanes by priority a ToDo cell of another lane takes no drop and says why, and the reason goes when the drag ends", () => {
   const { ui, root, els } = loadWriteUi(writable());
   const cellOf = (inLane, why) => {
     const el = new FakeEl("div", { class: "col" }, [new FakeEl("div", { class: "col-why" })]);
@@ -1486,13 +1488,13 @@ test("dashboard page: on a board with lanes a ToDo cell of another lane takes no
     return ui.dropColumn(el, columnOf("ToDo"), inLane);
   };
   const mine = cellOf(() => true, "");
-  const theirs = cellOf(() => false, "A drag does not change who holds a story. Open it and use Hand over.");
+  const theirs = cellOf(() => false, "A drag does not change a story's priority.");
   const card = ui.dragCard(new FakeEl("div", { class: "card" }), STORIES[0]);
   root.append(mine, theirs, card);
   card.fire("dragstart", { dataTransfer: { setData() {} } });
   assert.ok(mine.classes.has("drop-ok"), "the story's own lane takes it");
   assert.ok(!theirs.classes.has("drop-ok") && theirs.classes.has("drop-no"));
-  assert.match(theirs.querySelector(".col-why").text, /Hand over/);
+  assert.match(theirs.querySelector(".col-why").text, /priority/);
   let stopped = false;
   theirs.fire("drop", { preventDefault: () => (stopped = true) });
   assert.ok(!stopped && els["#modal"].hidden, "another lane ignores the drop");
@@ -1648,15 +1650,31 @@ test("dashboard page: a handover the core refuses shows the core's words and nev
   assert.equal(box.querySelector("button.primary").text, "Preview", "no click goes through on a refusal");
 });
 
-// [dashboard-writes#10]
-test("dashboard page: a story in ToDo that someone holds offers its move and Hand over side by side, each with its own data-focus; a handover that commits says whose the story is now", async () => {
-  const todoHeld = { ref: "PS-X/story-t", title: "T", status: "todo", column: "ToDo", assignee: "Ann" };
+// [dashboard-writes#10] [dashboard-assign#2] as amended 2026-12-03: in ToDo, Assign takes Hand over's place;
+// a held Backlog story keeps Hand over beside its move and Clear assignee.
+test("dashboard page: a held Backlog story offers its move, Clear assignee and Hand over side by side, each with its own data-focus, a held ToDo story Assign and Clear assignee and no Hand over; a handover that commits says whose the story is now", async () => {
+  const todoHeld = {
+    ref: "PS-X/story-u",
+    title: "U",
+    status: "todo",
+    column: "ToDo",
+    assignee: "Ann",
+    assign: { name: true, clear: true },
+  };
+  const backHeld = {
+    ref: "PS-X/story-t",
+    title: "T",
+    status: "planned",
+    column: "Backlog",
+    assignee: "Ann",
+    assign: { name: false, clear: true },
+  };
   const plan = {
     from: "Ann",
     to: "Bea",
     reason: "r",
-    story: todoHeld.ref,
-    items: [{ story: todoHeld.ref, path: "t.md" }],
+    story: backHeld.ref,
+    items: [{ story: backHeld.ref, path: "t.md" }],
     wip: null,
     notes: [],
   };
@@ -1672,17 +1690,23 @@ test("dashboard page: a story in ToDo that someone holds offers its move and Han
     "/api/preview": { status: 200, body: { ok: true, result: plan, write: writable() } },
     "/api/action": { status: 200, body: { ok: true, result: { ...plan, write: true }, write: after } },
   });
-  r.ctx.S.stories.push(todoHeld);
-  const buttons = r.ui.storyButtons(todoHeld).buttons;
+  r.ctx.S.stories.push(todoHeld, backHeld);
+  const todoButtons = r.ui.storyButtons(todoHeld).buttons;
+  assert.deepEqual(
+    todoButtons.map((b) => b.text),
+    ["Back to Backlog…", "Assign…", "Clear assignee…"],
+  );
+  assert.equal(r.ui.canHandOver(todoHeld), false, "no Hand over in ToDo");
+  const buttons = r.ui.storyButtons(backHeld).buttons;
   assert.deepEqual(
     buttons.map((b) => b.text),
-    ["Back to Backlog…", "Hand over…"],
+    ["Move to ToDo…", "Clear assignee…", "Hand over…"],
   );
   assert.deepEqual(
     buttons.map((b) => b.getAttribute("data-focus")),
-    ["move-planned", "handover"],
+    ["move-todo", "assign-clear", "handover"],
   );
-  r.ui.openHandover(todoHeld.ref);
+  r.ui.openHandover(backHeld.ref);
   const box = r.els["#modal"].kids[0];
   const [to, reason] = box.querySelectorAll("input");
   to.value = "Bea";

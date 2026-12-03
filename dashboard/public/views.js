@@ -503,7 +503,7 @@ function listRow(s) {
     ),
     h("span", { class: "c-sub", title: "subtasks done" }, s.subtasks.length ? `☑ ${done}/${s.subtasks.length}` : ""),
     !HIDE.has("epic") && h("span", { class: "c-epic" }, h("span", { class: "chip" }, s.epic)),
-    !HIDE.has("who") && h("span", { class: "who", title: s.assignee || "nobody" }, s.assignee ? [avatar(s.assignee), h("span", { class: "nm" }, s.assignee.replace(/^agent:/, ""))] : "—"),
+    !HIDE.has("who") && h("span", { class: "who", title: s.assignee || "nobody" }, s.assignee ? [avatar(s.assignee), h("span", { class: "nm" }, shortOf(s.assignee))] : "—"),
     !HIDE.has("status") && h("span", { class: "c-st" }, pill(s)),
     h("span", { class: "age", title: "Days in this status" }, s.ageDays !== null && s.column !== "Done" ? `${s.ageDays} d` : ""),
   );
@@ -613,32 +613,36 @@ function column(c, pool, lane) {
     gate && h("span", { class: "lock", title: gateWhy }, gateName),
   );
   if (lane?.heads) return h("div", { class: `${cls} head-only` }, head);
-  const el = h("div", { class: cls }, cell ? null : head, h("div", { class: "col-why", "aria-live": "polite" }), h("div", { class: "cards" }, shown.map(card), !shown.length && !cell && h("div", { class: "empty" }, "nothing here"), moreButton(allKey, total, cap, all)));
+  const el = h("div", { class: cls }, cell ? null : head, h("div", { class: "col-why", "aria-live": "polite" }), h("div", { class: "cards" }, shown.map((s) => card(s, cell)), !shown.length && !cell && h("div", { class: "empty" }, "nothing here"), moreButton(allKey, total, cap, all)));
   // On a board with lanes a drag changes the column only, never the lane.
   const inLane = cell ? (ref) => { const s = story(ref); return !!s && LANE_KEY.stories[cell.dim](s) === cell.key; } : null;
   // Why the column does not take the card being dragged, in a person's words (write.js shows it).
   el._why = (d) => {
     const s = d.kind === "story" ? story(d.ref) : null;
     if (!s) return "";
+    // In a lane by assignee, another lane's story is a matter of who holds it (write.js says why).
+    const lane = writeUi.laneWhy(s, c, cell);
+    if (lane !== null) return lane;
     if (inLane && !inLane(s.ref)) return LANE_WHY[cell.dim] || "";
     if (c.shows.includes(s.column)) return "";
     if (gate) return gateWhy;
     return `A story in ${s.column} does not move to ${c.name} from here.`;
   };
-  // write.js: the Backlog and ToDo columns take a dragged card while the page can write.
-  return writeUi.dropColumn(el, c, inLane);
+  // write.js: the Backlog and ToDo columns take a dragged card while the page can write, and a
+  // cell of a lane by assignee takes another lane's story where its holder may change there.
+  return writeUi.dropColumn(el, c, inLane, cell);
 }
 // Why a card does not go to another lane: what a lane is cut by stays as it is.
 const LANE_WHY = {
   epic: "A story stays in its epic. A drag does not move it to another.",
   initiative: "A story follows its epic. A drag does not move it to another initiative.",
-  assignee: "A drag does not change who holds a story. Open it and use Hand over.",
   priority: "A drag does not change a story's priority.",
   owner: "A drag records a decision. The owner is changed in the initiative's fields.",
 };
-function card(s) {
+function card(s, cell = null) {
   const done = s.subtasks.filter((t) => t.done).length;
-  // write.js: a card is draggable when its story has a move to offer.
+  // write.js: a card is draggable when its story has a move to offer, or, in a lane by
+  // assignee, a change of holder.
   return writeUi.dragCard(
     h(
     "div",
@@ -655,7 +659,7 @@ function card(s) {
       awaitingChip(s),
       s.assignee && !HIDE.has("who") ? h("span", { class: "who" }, avatar(s.assignee)) : null,
     ),
-  ), s);
+  ), s, cell);
 }
 
 // ── Initiatives: from a proposal to done ──

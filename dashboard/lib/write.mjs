@@ -144,6 +144,27 @@ export const WRITE_VERBS = freezeDeep([
       reason: { kind: "line", max: 200, label: "Why, in one line" },
     },
   },
+  // Who holds a story in ToDo, and an assignee cleared before work starts (the
+  // spec dashboard-assign, contract 1): the core's assign, by name or `--clear`.
+  {
+    verb: "assign",
+    label: "Assign",
+    subject: "assign {story} to {to}: {reason}",
+    fields: {
+      story: { kind: "story", form: "<EPIC>/<id>", label: "Story" },
+      to: { kind: "person", max: 100, label: "To" },
+      reason: { kind: "line", max: 200, label: "Why, in one line" },
+    },
+  },
+  {
+    verb: "assign-clear",
+    label: "Clear assignee",
+    subject: "clear the assignee of {story}: {reason}",
+    fields: {
+      story: { kind: "story", form: "<EPIC>/<id>", label: "Story" },
+      reason: { kind: "line", max: 200, label: "Why, in one line" },
+    },
+  },
   // A reorder of the backlog tree (the spec dashboard-rank, contract 10): the
   // page offers it by a drop or a key, never by a button, and it takes no
   // reason. Exactly one of story and epic, and one of before and after.
@@ -277,6 +298,9 @@ export const WRITE_VERBS = freezeDeep([
 export const VERB_ARGV = freezeDeep({
   move: { positionals: ["story", "to"], options: ["reason"] },
   handover: { positionals: [], options: ["story", "from", "to", "reason"] },
+  assign: { positionals: ["story", "to"], options: ["reason"] },
+  // `true` is a flag with no value: `--clear`, and the story the one positional.
+  "assign-clear": { cli: "assign", positionals: ["story"], options: ["reason"], set: { clear: true } },
   rank: { word: ["story", "epic"], positionals: [], options: ["before", "after"] },
   "edit-doc": { cli: "edit", positionals: ["path"], options: ["base"], file: "text", attach: "files" },
   "create-initiative": { cli: "create", lead: "initiative", positionals: ["title"], options: [], file: "text", attach: "files" },
@@ -285,7 +309,8 @@ export const VERB_ARGV = freezeDeep({
   "initiative-decide": { cli: "initiative", positionals: ["initiative", "decision"], options: ["reason"] },
   "initiative-fields": { cli: "initiative", positionals: ["initiative"], options: ["title", "owner", "priority"] },
   "epic-initiative": { cli: "epic", positionals: ["epic"], options: ["initiative"] },
-  // `set` is an option no field gives, with its fixed value: `--initiative=` clears it.
+  // `set` is an option no field gives, with its fixed value: `--initiative=` clears it,
+  // and a value of `true` reaches the CLI as the bare flag (`assign-clear`'s `--clear`).
   "epic-unlink": { cli: "epic", positionals: ["epic"], options: [], set: { initiative: "" } },
 });
 // The positionals a checked request gives the CLI: the lead word, then the
