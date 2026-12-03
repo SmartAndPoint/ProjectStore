@@ -379,6 +379,7 @@ h2 .new-title { width: 100%; font: inherit; font-weight: 600; padding: 4px 8px; 
 .toast { background: var(--bg-2); border: 1px solid var(--line-2); border-left: 3px solid var(--ok); border-radius: 9px; padding: 10px 12px; box-shadow: var(--shadow); font-size: 13px; }
 .toast.refused { border-left-color: var(--warn); }
 .toast.error { border-left-color: var(--bad); }
+.toast.info { border-left-color: var(--accent); }
 .toast .what { font-weight: 600; display: flex; gap: 8px; }
 .toast .what button { margin-left: auto; }
 .toast .why { white-space: pre-wrap; color: var(--dim); margin-top: 4px; }
@@ -505,6 +506,17 @@ a.chip.pr:hover { color: var(--text); background: var(--accent-bg); }
 .card.can-move { cursor: grab; }
 .col.drop-ok { border-style: dashed; border-color: var(--accent); }
 .col.drop-over { background: var(--accent-bg); border-style: solid; }
+/* The editor's Document button: a list of the vault's documents to link. */
+.pick { display: flex; flex-direction: column; gap: 5px; max-height: 260px; overflow: auto; margin-top: 8px; }
+.pick .hit { all: unset; cursor: pointer; display: flex; gap: 9px; align-items: baseline; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; }
+.pick .hit:hover, .pick .hit:focus-visible { border-color: var(--accent); background: var(--accent-bg); }
+/* A column that does not take the dragged card says why, above its cards, for as long as the drag lasts. */
+.col-why { display: none; margin: 8px 8px 0; padding: 6px 9px; border: 1px dashed var(--warn); border-radius: 8px; font-size: 12px; line-height: 1.4; color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.lane-cells .col-why { margin: 6px 6px 0; }
+body.dragging .col.drop-no { cursor: not-allowed; border-style: dashed; }
+body.dragging .col.drop-no .col-why:not(:empty) { display: block; }
+body.dragging .col.drop-no .cards, body.dragging .col.drop-no .col-hint { opacity: 0.35; }
+body.dragging .col.slim.drop-no .col-why { display: none; }
 /* The backlog tree's reorder (the spec dashboard-rank): a grip, the drop line, the mark of a row placed by hand. */
 tr.can-rank .grip { color: var(--faint); margin-right: 4px; cursor: grab; user-select: none; }
 tr:not(.can-rank) .grip { display: none; }

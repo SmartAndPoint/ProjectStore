@@ -864,6 +864,51 @@ function makeEditor(item) {
     dropBtn.disabled = !dy;
     modeBtn.classList.toggle("on", !ed.live);
   }
+  // A toolbar button puts what it makes at the cursor. A cursor never placed stands before the
+  // first `## ` line, where the edit verb refuses any text: there it goes at the end instead.
+  const placeForButton = () => {
+    const v = ed.view;
+    if (!v || v.state.selection.main.from > 0 || !/^## /.test(v.state.doc.toString())) return;
+    const end = v.state.doc.length;
+    const nl = v.state.doc.sliceString(end - 1, end) === "\n" ? "" : "\n";
+    v.dispatch({ changes: nl ? { from: end, insert: nl } : [], selection: { anchor: end + nl.length } });
+  };
+  // The File button's chooser: what it gives goes the way a drop does.
+  const picker = h("input", { type: "file", multiple: true, hidden: true, accept: "image/*,application/pdf", onchange: (e) => (placeForButton(), addFiles(e.target.files, null, { drop: true }), (e.target.value = "")) });
+  // The Document button: a document of the vault by its title, linked at the cursor
+  // (over the selected words, when there are some), as [[ does in the text.
+  const linkToDoc = () => {
+    const label = ed.selected();
+    const q = h("input", { type: "search", placeholder: "Find a story, an epic, an ADR, a spec…", "aria-label": "Find a document" });
+    const list = h("div", { class: "pick" });
+    const paintList = () => {
+      const hits = findDocs(q.value, 40);
+      list.replaceChildren(
+        ...hits.map((a) =>
+          h(
+            "button",
+            {
+              class: "hit",
+              type: "button",
+              onclick: () => {
+                $("#modal").hidden = true;
+                $("#modal").replaceChildren();
+                placeForButton();
+                ed.insert(linkTo(a, label));
+                ed.focus();
+              },
+            },
+            h("span", { class: "chip" }, a.type),
+            h("span", null, a.title),
+          ),
+        ),
+        ...(hits.length ? [] : [h("div", { class: "empty" }, "nothing by that name")]),
+      );
+    };
+    q.addEventListener("input", paintList);
+    paintList();
+    dialog("Link to a document", h("div", { class: "form" }, q, list), []);
+  };
   tools.append(
     tool("B", `Bold (${MOD}B)`, () => ed.wrap("**", "bold")),
     tool("I", `Italic (${MOD}I)`, () => ed.wrap("*", "italic")),
@@ -875,7 +920,9 @@ function makeEditor(item) {
     tool("</>", "Code", () => ed.wrap("`", "code")),
     tool("▦ Table", "Table", () => ed.insert("\n| Column | Column |\n|---|---|\n|  |  |\n")),
     h("span", { class: "sep" }),
-    tool("🔗 Link", `Link (${MOD}K)`, () => ed.link()),
+    tool("🔗 Link", `Link (${MOD}K). Paste a URL over selected text to link it.`, () => ed.link()),
+    tool("⧉ Document", "Link to a story, an epic, an ADR… ([[ in the text does the same)", linkToDoc),
+    ...(picturesKept() ? [tool("🖼 File", "A picture or a PDF, kept with the text at Save. You can also paste or drop one.", () => picker.click()), picker] : []),
     h("span", { class: "grow" }),
     ...(fresh ? [] : [baseSel]),
     count,

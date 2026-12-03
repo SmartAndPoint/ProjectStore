@@ -217,12 +217,58 @@ const KEYS = [
   ["Esc", "Close the item, or drop the selection"],
   [`${MAC ? "⌥" : "Alt+"}↑  ${MAC ? "⌥" : "Alt+"}↓`, "Backlog: move the selected epic or open story above or below its neighbour (a change to publish later; it asks first only when other rows get a place too)"],
   ["C", "New: add an initiative, an epic or a story"],
+  ["T", "Move the current story to ToDo"],
+  ["B", "Send the current story back to the backlog"],
+  ["E", "Edit the current item's text"],
   ["R", "Read the vault again"],
   ["?", "This list"],
+  [null, "In a document"],
+  [`${MOD}S`, "Save the text"],
+  [`${MOD}${MAC ? "↵" : "Enter"}`, "A checklist item; on a task it ticks or unticks it"],
+  [`${MOD}${MAC ? "⇧" : "Shift+"}8   ${MOD}${MAC ? "⇧" : "Shift+"}7`, "A bullet list, a numbered list; the same key again takes the marker away"],
+  ["↵", "The next item of a list; on an empty item, one level out"],
+  [`${MAC ? "⇧" : "Shift+"}↵`, "A new line inside the same item"],
+  [`Tab   ${MAC ? "⇧" : "Shift+"}Tab`, "A list item one level in, or back out; the numbers follow"],
+  ["[[", "Pick a document of the vault and link it"],
+  [`${MOD}B   ${MOD}I   ${MOD}K`, "Bold, italic, a link over the selection"],
+  [`${MOD}E`, "The live view, or the Markdown as it is written"],
+  ["Esc", "Leave the text"],
 ];
 function showKeys() {
-  dialog("Keyboard", h("div", { class: "keys" }, KEYS.flatMap(([k, t]) => [h("kbd", null, k), h("span", null, t)])), []);
+  dialog("Keyboard", h("div", { class: "keys" }, KEYS.flatMap(([k, t]) => (k === null ? [h("h3", { class: "keys-h" }, t)] : [h("kbd", null, k), h("span", null, t)]))), []);
 }
+// A hint at the foot of the page, for a key that has nothing to act on.
+const keyHint = (text) => toast("info", text);
+// The current story's move to `to` (write.js's dialog), or a hint why there is none.
+function moveKey(to) {
+  const c = currentItem();
+  if (!c || c.kind !== "story") return keyHint("Select or open a story first: J and K move the selection.");
+  if (!writeUi.movesOf(c.it).some((m) => m.to === to)) return keyHint(S.write?.can ? `It is in ${c.it.column || c.it.status}; only ${to === "todo" ? "a backlog story moves to ToDo" : "a ToDo story goes back to the backlog"}.` : "The page cannot write now: nothing moves from it.");
+  writeUi.openMove(c.it.ref, to);
+}
+// E: the current item's text, with the cursor in it once the editor is drawn.
+function editKey() {
+  const c = currentItem();
+  if (!c) return keyHint("Select or open an item first: J and K move the selection.");
+  if (!ui.drawer || ui.drawer.id !== c.id || ui.drawer.kind !== c.kind) openDrawer(c.kind, c.id);
+  const d = ui.drawer;
+  if (d && d.tab === "rel") showTab(d, "doc");
+  // The item is read first, then the editor drawn: wait for both, and say so only once the item
+  // has come and no editor did.
+  let drawn = 0;
+  clearInterval(editWait); // one wait at a time, however often E is pressed
+  const wait = (editWait = setInterval(() => {
+    const host = ui.drawer === d && document.querySelector("#drawer .cm-content");
+    if (host) {
+      clearInterval(wait);
+      host.focus();
+    } else if (ui.drawer !== d || (d.item && ++drawn > 15)) {
+      clearInterval(wait);
+      if (ui.drawer === d) keyHint("This item's text is not edited on this page.");
+    }
+  }, 60));
+}
+let editWait = null;
 document.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
   const t = e.target;
@@ -268,7 +314,10 @@ document.addEventListener("keydown", (e) => {
     // New (the spec dashboard-new, contract 1): the palette's New level, while the page can write.
     const lvl = writeUi.newLevel();
     if (lvl) (done(), openPalette(lvl));
-  } else if (k === "r") (done(), ui.view === "reports" && reportsUi.again(), load());
+  } else if (k === "t") (done(), moveKey("todo"));
+  else if (k === "b") (done(), moveKey("planned"));
+  else if (k === "e") (done(), editKey());
+  else if (k === "r") (done(), ui.view === "reports" && reportsUi.again(), load());
 });
 // A click selects too, so the keys act on what was last touched.
 document.addEventListener("click", (e) => {
