@@ -15,7 +15,7 @@ document with what is related to it, and a command palette. It can also move a s
 another person, reorder the backlog tree by a drag or Alt+↑ and Alt+↓ (a reorder that writes
 one file is committed on its drop or key; one that also gives other rows a place asks first),
 save an item's text from its editor, make a new initiative, epic or story with + New, in
-the same panel and with the same Save as an edit, decide an initiative or edit its fields, and set an epic's initiative. The core's own `move`,
+the same panel and with the same Save as an edit, decide an initiative or edit its fields, and set an epic's initiative. A drag on the boards opens the same dialog as the button: a story to ToDo or back, an initiative to Accepted or Set aside, an epic to another initiative's lane; a column that does not take the card says why. The core's own `move`,
 `handover`, `rank`, `edit`, `create`, `initiative` and `epic` run in
 the page's **own clone of the vault**, and the page commits the change there, on the person's own
 branch. **Send** (the button reads "Publish for review") pushes that branch and opens one pull request for it (with no `gh` to ask, it

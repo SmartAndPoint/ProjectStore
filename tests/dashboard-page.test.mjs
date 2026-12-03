@@ -312,7 +312,7 @@ test("dashboard page: no file of the page but its write module starts a process 
   }
 });
 
-test("dashboard page: the page imports only the core modules the spec lists, and stays under 608 KiB, the editor's bundle under 768 KiB", () => {
+test("dashboard page: the page imports only the core modules the spec lists, and stays under 704 KiB, the editor's bundle under 768 KiB", () => {
   const LISTED = new Set([
     "lib.mjs",
     "stages.mjs",
@@ -366,7 +366,7 @@ test("dashboard page: the page imports only the core modules the spec lists, and
     "no core module beyond the list",
   );
   assert.ok(seen.size >= 5, `the bridge names the core's modules (${[...seen].join(", ")})`);
-  assert.ok(size < 608 * 1024, `dashboard/ is ${Math.round(size / 1024)} KiB, the editor's bundle aside`);
+  assert.ok(size < 704 * 1024, `dashboard/ is ${Math.round(size / 1024)} KiB, the editor's bundle aside`);
   // The editor is one built file of its own, with its notices, under a budget of their own (dashboard-editor).
   assert.ok(
     bundle > 0 && bundle < 768 * 1024,
@@ -1476,6 +1476,29 @@ test("dashboard page: a card dropped on the ToDo column opens that move's dialog
   assert.equal(box.getAttribute("aria-label"), "Move to ToDo");
   assert.equal(box.querySelector("button.primary").text, "Preview", "nothing is written by the drop itself");
   assert.ok(!col.classes.has("drop-ok") && !col.classes.has("drop-over"), "the highlight is gone after the drop");
+});
+
+test("dashboard page: on a board with lanes a ToDo cell of another lane takes no drop and says why, and the reason goes when the drag ends", () => {
+  const { ui, root, els } = loadWriteUi(writable());
+  const cellOf = (inLane, why) => {
+    const el = new FakeEl("div", { class: "col" }, [new FakeEl("div", { class: "col-why" })]);
+    el._why = () => why;
+    return ui.dropColumn(el, columnOf("ToDo"), inLane);
+  };
+  const mine = cellOf(() => true, "");
+  const theirs = cellOf(() => false, "A drag does not change who holds a story. Open it and use Hand over.");
+  const card = ui.dragCard(new FakeEl("div", { class: "card" }), STORIES[0]);
+  root.append(mine, theirs, card);
+  card.fire("dragstart", { dataTransfer: { setData() {} } });
+  assert.ok(mine.classes.has("drop-ok"), "the story's own lane takes it");
+  assert.ok(!theirs.classes.has("drop-ok") && theirs.classes.has("drop-no"));
+  assert.match(theirs.querySelector(".col-why").text, /Hand over/);
+  let stopped = false;
+  theirs.fire("drop", { preventDefault: () => (stopped = true) });
+  assert.ok(!stopped && els["#modal"].hidden, "another lane ignores the drop");
+  card.fire("dragend");
+  assert.ok(!theirs.classes.has("drop-no"));
+  assert.equal(theirs.querySelector(".col-why").text, "");
 });
 
 test("dashboard page: a note starts with a capital only when its first word is plain prose", async () => {

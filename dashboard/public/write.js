@@ -177,38 +177,48 @@ const writeUi = (() => {
     return Boolean(s.assignee) && Boolean(s.column) && s.column !== "Done";
   }
 
-  // ── drag and drop on the board ──
+  // ── drag and drop on the boards ──
+  // What is dragged: { kind: "story", ref, to } (the moves it has), { kind: "initiative", id }
+  // or { kind: "epic", id }. A column that would take it holds `_fits`; any column may hold
+  // `_why`, views.js's reason in words why it does not, shown in its `.col-why` during the drag.
+  // A drop never writes: it opens the same dialog as the button, with its Preview.
   const clearDrag = () => {
     dragging = null;
     document.body.classList.remove("dragging");
-    for (const el of document.querySelectorAll(".drop-ok, .drop-over")) el.classList.remove("drop-ok", "drop-over");
+    for (const el of document.querySelectorAll(".drop-no")) el.title = "";
+    for (const el of document.querySelectorAll(".drop-ok, .drop-over, .drop-no")) el.classList.remove("drop-ok", "drop-over", "drop-no");
+    for (const el of document.querySelectorAll(".col-why")) el.textContent = "";
   };
-  // A story's card: draggable when the story has a move to offer.
-  function dragCard(el, s) {
-    const moves = movesOf(s);
-    if (!moves.length) return el;
+  // As a drag starts, every column says whether it takes the card, and if not, why.
+  function startDrag(e, what, label) {
+    dragging = what;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", label);
+    document.body.classList.add("dragging");
+    for (const col of document.querySelectorAll(".col")) {
+      if (typeof col._fits === "function" && col._fits()) {
+        col.classList.add("drop-ok");
+        continue;
+      }
+      const why = typeof col._why === "function" ? col._why(what) : "";
+      const box = why ? col.querySelector(".col-why") : null;
+      if (!box) continue;
+      box.textContent = String(why);
+      col.title = String(why); // a folded column is too narrow for the line: it says it on hover
+      col.classList.add("drop-no");
+    }
+  }
+  function grab(el, what, label, title) {
     el.draggable = true;
     el.classList.add("can-move");
-    el.title = `Drag to ${moves.map((m) => WORD[m.to] || m.to).join(" or ")}, or open it for the button`;
-    el.addEventListener("dragstart", (e) => {
-      dragging = { ref: s.ref, to: moves.map((m) => m.to) };
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", s.ref);
-      document.body.classList.add("dragging");
-      for (const col of document.querySelectorAll("[data-drop-to]")) if (dragging.to.includes(col.dataset.dropTo)) col.classList.add("drop-ok");
-    });
+    if (title) el.title = title;
+    el.addEventListener("dragstart", (e) => startDrag(e, what, label));
     el.addEventListener("dragend", clearDrag);
     return el;
   }
-  // A column of the board: a drop target when it is the Backlog or the ToDo
-  // column alone and `move` may go there.
-  function dropColumn(el, c) {
-    const names = (c.shows || []).filter((n) => COLUMN_TO[n]);
-    const to = names.length === 1 && c.shows.length === 1 ? COLUMN_TO[names[0]] : null;
-    const f = moveFields();
-    if (!to || !f || !valuesOf(f.to).some((v) => v.value === to)) return el;
-    el.dataset.dropTo = to;
-    const fits = () => dragging && dragging.to.includes(to);
+  // A column that takes what `fits` says, and on the drop runs `drop` with what was dragged.
+  function dropTarget(el, fits, drop) {
+    el._fits = fits;
     el.addEventListener("dragover", (e) => {
       if (!fits()) return;
       e.preventDefault();
@@ -221,11 +231,82 @@ const writeUi = (() => {
     el.addEventListener("drop", (e) => {
       if (!fits()) return;
       e.preventDefault();
-      const ref = dragging.ref;
+      const what = dragging;
       clearDrag();
-      openMove(ref, to);
+      drop(what);
     });
     return el;
+  }
+  // A story's card: draggable when the story has a move to offer.
+  function dragCard(el, s) {
+    const moves = movesOf(s);
+    if (!moves.length) return el;
+    return grab(el, { kind: "story", ref: s.ref, to: moves.map((m) => m.to) }, s.ref, `Drag to ${moves.map((m) => WORD[m.to] || m.to).join(" or ")}, or open it for the button`);
+  }
+  // A column of the board: a drop target when it is the Backlog or the ToDo
+  // column alone and `move` may go there. On a board with lanes, `inLane(ref)`
+  // says whether the story is this lane's: a drag changes the column only.
+  function dropColumn(el, c, inLane = null) {
+    const names = (c.shows || []).filter((n) => COLUMN_TO[n]);
+    const to = names.length === 1 && c.shows.length === 1 ? COLUMN_TO[names[0]] : null;
+    const f = moveFields();
+    if (!to || !f || !valuesOf(f.to).some((v) => v.value === to)) return el;
+    el.dataset.dropTo = to;
+    const fits = () => !!dragging && dragging.kind === "story" && dragging.to.includes(to) && (!inLane || inLane(dragging.ref));
+    return dropTarget(el, fits, (d) => openMove(d.ref, to));
+  }
+  // An initiative's card: dragged to record a decision, while the page can decide.
+  function dragInitiative(el, i) {
+    if (!i || !entryOf(ITEM_ROWS.decide)) return el;
+    return grab(el, { kind: "initiative", id: i.id }, i.id, "Drag to Accepted or Set aside to decide, or open it for the buttons");
+  }
+  // A column of the initiatives' board that records a decision: `c.decide` lists
+  // the decisions it stands for (Accepted: accepted; Set aside: deferred or rejected).
+  // On a board with lanes, `inLane(i)` says whether the initiative is this lane's.
+  function dropInitiative(el, c, inLane = null) {
+    const decide = entryOf(ITEM_ROWS.decide);
+    const listed = decide ? valuesOf(decide.fields.decision).map((v) => v.value) : [];
+    const offered = (c.decide || []).filter((v) => listed.includes(v));
+    if (!offered.length) return el;
+    const fits = () => {
+      const i = dragging && dragging.kind === "initiative" ? initiativeOf(dragging.id) : null;
+      return !!i && !(c.stages || []).includes(i.stage) && (!inLane || inLane(i));
+    };
+    return dropTarget(el, fits, (d) => (offered.length === 1 ? openDecide(d.id, offered[0]) : chooseDecision(d.id, offered)));
+  }
+  // Set aside is one of two decisions: the person picks one, then says why in its dialog.
+  const DECISION_MEANS = { accepted: "the work goes ahead", deferred: "not now; it can be taken up later", rejected: "not at all" };
+  function chooseDecision(id, offered) {
+    const i = initiativeOf(id);
+    const values = valuesOf(entryOf(ITEM_ROWS.decide)?.fields.decision);
+    const label = (v) => values.find((x) => x.value === v)?.label || v;
+    let dlg = null;
+    dlg = modal("Set the initiative aside", [
+      h("div", { class: "move-what" }, h("b", null, i ? i.title : id)),
+      h("div", { class: "faint" }, "Which decision? Then say why in one line."),
+      h("div", { class: "row write-acts" }, offered.map((v) => h("button", { class: "btn", type: "button", "data-focus": `aside-${v}`, title: DECISION_MEANS[v] || "", onclick: () => openDecide(id, v) }, `${label(v)}…`))),
+      h("div", { class: "faint" }, offered.map((v) => `${label(v)}: ${DECISION_MEANS[v] || v}.`).join(" ")),
+      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => dlg.close() }, "Cancel")),
+    ]);
+    return dlg;
+  }
+  // An epic's card: dragged to another initiative's lane, while the page can set it.
+  function dragEpic(el, e) {
+    if (!e || !entryOf(ITEM_ROWS.link)) return el;
+    return grab(el, { kind: "epic", id: e.id }, e.id, "With lanes by initiative, drag it to another initiative's lane, or open it for the buttons");
+  }
+  // A cell of the epics' board with lanes by initiative: an epic dropped there goes
+  // under that lane's initiative, or under none. `stands(e)` says whether the epic is
+  // in this cell's column: a drag never moves an epic to another column.
+  function dropEpic(el, cell, stands) {
+    if (!cell || cell.dim !== "initiative" || !entryOf(ITEM_ROWS.link)) return el;
+    const to = cell.key || "";
+    if (!to && !entryOf(ITEM_ROWS.unlink)) return el;
+    const fits = () => {
+      const e = dragging && dragging.kind === "epic" ? epicOf(dragging.id) : null;
+      return !!e && (e.initiative || "") !== to && stands(e);
+    };
+    return dropTarget(el, fits, (d) => (to ? openLink(d.id, to) : openUnlink(d.id)));
   }
 
   // ── reordering the backlog tree (the spec dashboard-rank) ──
@@ -727,7 +808,7 @@ const writeUi = (() => {
         if (preset[name] !== undefined && preset[name] !== null) attrs.value = String(preset[name]);
         const input = h("input", attrs);
         const count = max ? h("span", { class: "faint count" }, `0/${max}`) : null;
-        const hint = f.kind === "line" ? `(one line${max ? `, at most ${max} characters` : ""}${name === "reason" ? "; it is kept in the story's history" : ""})` : max ? `(one name, at most ${max} characters)` : "(one name)";
+        const hint = f.kind === "line" ? `(one line${max ? `, at most ${max} characters` : ""}${name === "reason" ? `; it is kept in the ${s ? "story's history" : "file"}` : ""})` : max ? `(one name, at most ${max} characters)` : "(one name)";
         rows.push(h("label", { class: "f" }, h("span", null, `${label} `, h("i", null, hint)), input, count, list));
         inputs.push({ name, field: f, input, count, max });
       }
@@ -933,12 +1014,13 @@ const writeUi = (() => {
       sameText: () => `${i.title} already says this.`,
     });
   }
-  function openLink(epicId) {
+  // `to`, when given, is the initiative already chosen (a drop on its lane): shown as text.
+  function openLink(epicId, to = null) {
     const e = epicOf(epicId);
     if (!e || !entryOf(ITEM_ROWS.link)) return toast("refused", "This change is not offered", `The page cannot set the initiative of ${epicId} now.`);
-    return openVerb(ITEM_ROWS.link, null, { epic: epicId }, {
+    return openVerb(ITEM_ROWS.link, null, to ? { epic: epicId, initiative: to } : { epic: epicId }, {
       what: itemWhat(`${e.id} · ${e.title}`, e.initiative ? `now under ${namedItem("initiative", e.initiative)}` : "now under no initiative"),
-      hint: "Name the initiative, then Preview to see what will change. Nothing is saved yet.",
+      hint: to ? "Preview to see what will change. Nothing is saved yet." : "Name the initiative, then Preview to see what will change. Nothing is saved yet.",
       planView: (result) => changesPlan(result),
       doneText: (f) => `${e.id} is under ${namedItem("initiative", f.initiative)} now.`,
       sameText: () => `${e.id} is under that initiative already.`,
@@ -1407,5 +1489,5 @@ const writeUi = (() => {
 
   // The editor's save (dashboard-editor, contract 9): the core's edit verb as edit-doc, through the one POST.
   const saveDoc = (fields) => post("/api/action", { verb: "edit-doc", fields });
-  return { post, saveDoc, viewsNote, movesOf, canHandOver, namesFor, dragCard, dropColumn, openMove, openHandover, openVerb, openCreate, openDecide, openFields, openLink, openUnlink, itemButtons, itemCommands, newOnRow, itemCreateCommands, createEntry, createRefusal, newHint, newFields, saveNew, finishNew, newLevel, newButton, canRank, dragTreeRow, rankKey, openRank, confirmSend, confirmDiscard, refresh, paint, footLine, storyButtons, storyCommands, rootCommands, boot, sendWords, carryWords, ROUTES };
+  return { post, saveDoc, viewsNote, movesOf, canHandOver, namesFor, dragCard, dropColumn, dragInitiative, dropInitiative, dragEpic, dropEpic, openMove, openHandover, openVerb, openCreate, openDecide, openFields, openLink, openUnlink, itemButtons, itemCommands, newOnRow, itemCreateCommands, createEntry, createRefusal, newHint, newFields, saveNew, finishNew, newLevel, newButton, canRank, dragTreeRow, rankKey, openRank, confirmSend, confirmDiscard, refresh, paint, footLine, storyButtons, storyCommands, rootCommands, boot, sendWords, carryWords, ROUTES };
 })();

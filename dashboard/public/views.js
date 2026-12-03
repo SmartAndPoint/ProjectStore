@@ -444,8 +444,8 @@ function viewStories(id) {
   if (f.assignee === "@me" && !ui.me) kids.push(whoAreYou());
   else if (def.layout === "board") {
     if (level === "stories") kids.push(h("div", { class: "people" }, S.people.map(personChip)));
-    if (level === "epics") kids.push(h("div", { class: "board-hint" }, "An epic stands in the column its stories put it in."));
-    if (level === "initiatives") kids.push(h("div", { class: "board-hint" }, "An initiative stands where its decision puts it; past the decision, the work under it moves it."));
+    if (level === "epics") kids.push(h("div", { class: "board-hint" }, `An epic stands in the column its stories put it in.${S.write?.can ? " With lanes by initiative, drag it to another initiative's lane." : ""}`));
+    if (level === "initiatives") kids.push(h("div", { class: "board-hint" }, `An initiative stands where its decision puts it${S.write?.can ? ": drag it to Accepted or Set aside to decide" : ""}. Past the decision, the work under it moves it.`));
     const make = level === "stories" ? (c) => (items, ln) => column(c, items, ln) : level === "epics" ? (c) => (items, ln) => epicColumn(c, items, ln) : (c) => (items, ln) => initiativeColumn(c, items, ln);
     kids.push(lanesBoard(level, def.group, pool, (level === "stories" ? S.board.columns : level === "epics" ? EPIC_COLS : STAGES).map(make)));
   } else {
@@ -603,21 +603,44 @@ function column(c, pool, lane) {
         : "A story comes here from In Progress when its work is ready to be checked."
   }`;
   const cls = `col${gate ? " gate" : ""}${isDone || !total ? " can-slim" : ""}${ui.colOpen?.has(c.name) ? " open" : ""}`;
+  // The gate that brings a story here, named on the column.
+  const gateName = isDone ? "close gate" : c.shows.includes("In Progress") ? "plan gate" : "gate";
   const head = h(
     "div",
     { class: "col-head", onclick: colToggle(c.name), "aria-label": `${c.name}, ${total} stories` },
     c.name,
     h("span", { class: `n${c.limit && total > c.limit ? " over" : ""}` }, c.limit ? `${total}/${c.limit}` : total),
-    gate && h("span", { class: "lock", title: gateWhy }, "auto"),
+    gate && h("span", { class: "lock", title: gateWhy }, gateName),
   );
   if (lane?.heads) return h("div", { class: `${cls} head-only` }, head);
+  const el = h("div", { class: cls }, cell ? null : head, h("div", { class: "col-why", "aria-live": "polite" }), h("div", { class: "cards" }, shown.map(card), !shown.length && !cell && h("div", { class: "empty" }, "nothing here"), moreButton(allKey, total, cap, all)));
+  // On a board with lanes a drag changes the column only, never the lane.
+  const inLane = cell ? (ref) => { const s = story(ref); return !!s && LANE_KEY.stories[cell.dim](s) === cell.key; } : null;
+  // Why the column does not take the card being dragged, in a person's words (write.js shows it).
+  el._why = (d) => {
+    const s = d.kind === "story" ? story(d.ref) : null;
+    if (!s) return "";
+    if (inLane && !inLane(s.ref)) return LANE_WHY[cell.dim] || "";
+    if (c.shows.includes(s.column)) return "";
+    if (gate) return gateWhy;
+    return `A story in ${s.column} does not move to ${c.name} from here.`;
+  };
   // write.js: the Backlog and ToDo columns take a dragged card while the page can write.
-  return writeUi.dropColumn(h("div", { class: cls }, cell ? null : head, h("div", { class: "cards" }, shown.map(card), !shown.length && !cell && h("div", { class: "empty" }, "nothing here"), moreButton(allKey, total, cap, all))), c);
+  return writeUi.dropColumn(el, c, inLane);
 }
+// Why a card does not go to another lane: what a lane is cut by stays as it is.
+const LANE_WHY = {
+  epic: "A story stays in its epic. A drag does not move it to another.",
+  initiative: "A story follows its epic. A drag does not move it to another initiative.",
+  assignee: "A drag does not change who holds a story. Open it and use Hand over.",
+  priority: "A drag does not change a story's priority.",
+  owner: "A drag records a decision. The owner is changed in the initiative's fields.",
+};
 function card(s) {
   const done = s.subtasks.filter((t) => t.done).length;
   // write.js: a card is draggable when its story has a move to offer.
-  return writeUi.dragCard(h(
+  return writeUi.dragCard(
+    h(
     "div",
     { class: "card", "data-key": `s:${s.ref}`, ...opens(() => openDrawer("story", s.ref), `${s.title}, ${s.column}, ${s.priority}${s.assignee ? `, for ${s.assignee}` : ""}`) },
     h("div", { class: "title" }, s.title),
@@ -636,14 +659,15 @@ function card(s) {
 }
 
 // ── Initiatives: from a proposal to done ──
-// A decision is recorded in the initiative; the other columns follow the work under it.
+// A decision is recorded in the initiative, and a drag to Accepted or Set aside
+// opens it; the other columns follow the work under it.
 const STAGES = [
   { name: "Proposed", stages: ["proposed"], hint: "waiting for a decision" },
   { name: "Being worked out", stages: ["elaborating"], hint: "its story is in work", follows: true },
-  { name: "Accepted", stages: ["accepted"], hint: "decided, work not started" },
+  { name: "Accepted", stages: ["accepted"], hint: "decided, work not started", decide: ["accepted"] },
   { name: "In Progress", stages: ["in-progress"], hint: "its epics have work started", follows: true },
   { name: "Done", stages: ["done"], hint: "all of its stories are done", follows: true },
-  { name: "Set aside", stages: ["rejected", "deferred"], hint: "kept, with the reason" },
+  { name: "Set aside", stages: ["rejected", "deferred"], hint: "kept, with the reason", decide: ["deferred", "rejected"] },
 ];
 // A column of initiatives. With lanes it is one lane's cell, or the head alone.
 function initiativeColumn(c, pool, lane) {
@@ -653,22 +677,36 @@ function initiativeColumn(c, pool, lane) {
   const cls = `col${c.follows ? " gate" : ""}${mine.length ? "" : " can-slim"}${ui.colOpen?.has(c.name) ? " open" : ""}`;
   const head = h("div", { class: "col-head", onclick: colToggle(c.name) }, c.name, h("span", { class: "n" }, mine.length), c.follows && h("span", { class: "lock", title: follows }, "auto"));
   if (lane?.heads) return h("div", { class: `${cls} head-only` }, head, h("div", { class: "col-hint" }, c.hint));
-  return h("div", { class: cls }, cell ? null : [head, h("div", { class: "col-hint" }, c.hint)], h("div", { class: "cards" }, mine.map(initiativeCard), !mine.length && !cell && h("div", { class: "empty" }, "nothing here")));
+  const el = h("div", { class: cls }, cell ? null : [head, h("div", { class: "col-hint" }, c.hint)], h("div", { class: "col-why", "aria-live": "polite" }), h("div", { class: "cards" }, mine.map(initiativeCard), !mine.length && !cell && h("div", { class: "empty" }, "nothing here")));
+  const inLane = cell ? (i) => LANE_KEY.initiatives[cell.dim](i) === cell.key : null;
+  el._why = (d) => {
+    const i = d.kind === "initiative" ? S.initiatives.find((x) => x.id === d.id) : null;
+    if (!i) return "";
+    if (inLane && !inLane(i)) return cell.dim === "owner" ? LANE_WHY.owner : "A drag records a decision. The priority is changed in the initiative's fields.";
+    if (c.stages.includes(i.stage)) return "";
+    if (c.follows) return follows;
+    if (!c.decide) return "A decision is not taken back to proposed. Decide again: Accept, Reject or Defer.";
+    return "";
+  };
+  // write.js: Accepted and Set aside take a dragged card while the page can decide.
+  return writeUi.dropInitiative(el, c, inLane);
 }
 function initiativeCard(i) {
   const work = i.elaboration && story(i.elaboration);
-  return h(
+  // write.js: a card is draggable while the page can decide.
+  return writeUi.dragInitiative(h(
     "div",
     { class: "card", "data-key": `i:${i.id}`, ...opens(() => openDrawer("initiative", i.id), `initiative: ${i.title}, ${STATUS_LABEL[i.stage] || i.stage}`) },
     h("div", { class: "title" }, i.title),
     h("div", { class: "meta" }, chipP(i.priority), i.stage === "rejected" || i.stage === "deferred" ? wordPill(i.stage) : null, h("span", { class: "chip" }, `${i.epics.length} epic${i.epics.length === 1 ? "" : "s"}`), i.owner && !HIDE.has("who") ? h("span", { class: "who", title: `owner: ${i.owner}` }, avatar(i.owner)) : null),
     i.epics.length ? h("div", { style: "margin-top:8px" }, progress(i.counts)) : null,
     work ? h("div", { class: "meta" }, h("span", { class: "faint" }, "worked out by"), work.assignee ? [avatar(work.assignee), h("span", { class: "dim" }, work.assignee)] : h("span", { class: "faint" }, "nobody"), pill(work)) : null,
-  );
+  ), i);
 }
 
 // ── Epics on the board ──
-// An epic stands in the column its stories put it in.
+// An epic stands in the column its stories put it in. With lanes by initiative,
+// a drag to another lane of the same column puts it under that lane's initiative.
 const EPIC_COLS = [
   { name: "Backlog", is: (e) => epicWord(e) !== "in-progress" && epicWord(e) !== "done" },
   { name: "In Progress", is: (e) => epicWord(e) === "in-progress" },
@@ -677,17 +715,27 @@ const EPIC_COLS = [
 function epicColumn(c, pool, lane) {
   const cell = laneOf(lane);
   const list = pool.filter(c.is).sort((a, b) => cmp(PRI.indexOf(a.priority), PRI.indexOf(b.priority)) || cmp(a.id, b.id));
-  const follows = "Cards cannot be dragged here: an epic stands in the column its stories put it in.";
+  const follows = "An epic stands in the column its stories put it in. A drag does not move it there.";
   const key = `epic:${c.name}`;
   const cls = `col gate${list.length ? "" : " can-slim"}${ui.colOpen?.has(key) ? " open" : ""}`;
   const head = h("div", { class: "col-head", onclick: colToggle(key), "aria-label": `${c.name}, ${list.length} epics` }, c.name, h("span", { class: "n" }, list.length), h("span", { class: "lock", title: follows }, "auto"));
   if (lane?.heads) return h("div", { class: `${cls} head-only` }, head);
-  return h("div", { class: cls }, cell ? null : head, h("div", { class: "cards" }, list.map(epicCard), !list.length && !cell && h("div", { class: "empty" }, "nothing here")));
+  const el = h("div", { class: cls }, cell ? null : head, h("div", { class: "col-why", "aria-live": "polite" }), h("div", { class: "cards" }, list.map(epicCard), !list.length && !cell && h("div", { class: "empty" }, "nothing here")));
+  el._why = (d) => {
+    const e = d.kind === "epic" ? epic(d.id) : null;
+    if (!e) return "";
+    if (!c.is(e)) return follows;
+    if (cell?.dim !== "initiative") return cell ? "A drag puts an epic under another initiative only. Its priority is changed in the epic itself." : "A drag puts an epic under another initiative: show lanes by initiative for that.";
+    return "";
+  };
+  // write.js: with lanes by initiative, a cell takes an epic of its column from another lane.
+  return writeUi.dropEpic(el, cell, c.is);
 }
 function epicCard(e) {
   const n = S.stories.filter((s) => s.epic === e.id).length;
   const ini = e.initiative && S.initiatives.find((i) => i.id === e.initiative);
-  return h(
+  // write.js: a card is draggable while the page can set an epic's initiative.
+  return writeUi.dragEpic(h(
     "div",
     { class: "card", "data-key": `e:${e.id}`, ...opens(() => openDrawer("epic", e.id), `epic: ${e.id}, ${e.title}, ${STATUS_LABEL[epicWord(e)] || epicWord(e)}`) },
     h("div", { class: "title" }, h("b", null, e.id), ` · ${e.title}`),
@@ -700,5 +748,5 @@ function epicCard(e) {
       ini && !HIDE.has("initiative") ? h("span", { class: "chip", title: ini.title }, ini.title.length > 26 ? `${ini.title.slice(0, 25)}…` : ini.title) : null,
     ),
     n ? h("div", { style: "margin-top:8px" }, progress(e.counts)) : null,
-  );
+  ), e);
 }

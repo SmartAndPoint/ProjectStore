@@ -1105,6 +1105,141 @@ test("dashboard initiative page: Set initiative takes a typed id offered from th
   assert.deepEqual(u.posts.at(-1), { url: "/api/preview", verb: "epic-unlink", fields: { epic: "PS-X" } });
 });
 
+// ─── A drag on the boards (contract 2 as amended 2026-12-03) ───
+// A board's column as views.js draws it: a `col` with its `.col-why` box, and
+// the reason it gives for a card it does not take.
+const boardCol = (why = null) => {
+  const el = new El("div");
+  el.className = "col";
+  const box = new El("div");
+  box.className = "col-why";
+  el.append(box);
+  if (why) el._why = () => why;
+  return el;
+};
+// The page's document searches `root` for the board's columns while a card is dragged.
+const onBoard = (w, ...els) => {
+  const root = new El("main");
+  root.append(...els);
+  w.ctx.document.querySelectorAll = (sel) => root.querySelectorAll(sel);
+  return root;
+};
+const dragStart = (card) => card.fire("dragstart", { dataTransfer: { setData() {} } });
+const dialogTitle = (w) =>
+  w
+    .dialog()
+    .all()
+    .find((e) => e.attrs.role === "dialog")
+    ?.getAttribute("aria-label");
+
+// [dashboard-initiative#2]
+test("dashboard initiative page: an initiative dragged to Accepted opens Accept; to Set aside it asks Defer or Reject, then opens that one; Proposed takes no drop and says why", () => {
+  const w = page(linked());
+  const accepted = w.ui.dropInitiative(boardCol(), { name: "Accepted", stages: ["accepted"], decide: ["accepted"] });
+  const aside = w.ui.dropInitiative(boardCol(), {
+    name: "Set aside",
+    stages: ["rejected", "deferred"],
+    decide: ["deferred", "rejected"],
+  });
+  const proposed = w.ui.dropInitiative(boardCol("A decision is not taken back to proposed."), {
+    name: "Proposed",
+    stages: ["proposed"],
+  });
+  const card = w.ui.dragInitiative(new El("div"), w.p.S().initiatives[0]);
+  onBoard(w, accepted, aside, proposed, card);
+  assert.equal(card.draggable, true);
+  dragStart(card);
+  assert.ok(accepted.cls.has("drop-ok") && aside.cls.has("drop-ok"), "both decisions take it");
+  assert.ok(!proposed.cls.has("drop-ok") && proposed.cls.has("drop-no"), "its own column does not");
+  assert.equal(proposed.querySelector(".col-why").text(), "A decision is not taken back to proposed.");
+  let stopped = false;
+  accepted.fire("drop", { preventDefault: () => (stopped = true) });
+  assert.ok(stopped, "Accepted takes the drop");
+  assert.equal(dialogTitle(w), "Accept", "the decide dialog, its decision fixed");
+  assert.equal(primaryOf(w).text(), "Preview", "nothing is written by the drop itself");
+  assert.deepEqual(w.posts, [], "the drop sends nothing");
+  assert.ok(
+    !proposed.cls.has("drop-no") && proposed.querySelector(".col-why").text() === "",
+    "the reason goes with the drag",
+  );
+  dragStart(card);
+  aside.fire("drop", { preventDefault() {} });
+  assert.equal(dialogTitle(w), "Set the initiative aside");
+  assert.deepEqual(w.words(w.dialog()), ["Defer…", "Reject…", "Cancel"]);
+  w.buttons(w.dialog())
+    .find((b) => b.text() === "Reject…")
+    .click();
+  assert.equal(dialogTitle(w), "Reject");
+});
+
+// [dashboard-initiative#2]
+test("dashboard initiative page: a column of the initiative's own stage or of another lane takes no drop, and a page that cannot write drags no initiative (edge)", () => {
+  const w = page(linked());
+  const S = w.p.S();
+  S.initiatives[0].stage = "accepted";
+  const accepted = w.ui.dropInitiative(boardCol(), { name: "Accepted", stages: ["accepted"], decide: ["accepted"] });
+  const otherLane = w.ui.dropInitiative(
+    boardCol(),
+    { name: "Set aside", stages: ["rejected", "deferred"], decide: ["deferred", "rejected"] },
+    () => false,
+  );
+  const card = w.ui.dragInitiative(new El("div"), S.initiatives[0]);
+  onBoard(w, accepted, otherLane, card);
+  dragStart(card);
+  assert.ok(!accepted.cls.has("drop-ok"), "it is accepted already");
+  assert.ok(!otherLane.cls.has("drop-ok"), "a drag does not change its owner or priority");
+  let stopped = false;
+  otherLane.fire("drop", { preventDefault: () => (stopped = true) });
+  assert.ok(!stopped && w.dialog().hidden, "the drop is ignored");
+  const ro = page(STATE(writeOf(undefined, { can: false, reason: "read-only for the test" })));
+  const roCard = ro.ui.dragInitiative(new El("div"), ro.p.S().initiatives[0]);
+  assert.notEqual(roCard.draggable, true);
+  assert.equal(roCard.listeners.dragstart, undefined);
+  const roEpic = ro.ui.dragEpic(new El("div"), ro.p.S().epics[0]);
+  assert.notEqual(roEpic.draggable, true, "nor an epic");
+  assert.equal(roEpic.listeners.dragstart, undefined);
+});
+
+// [dashboard-initiative#2]
+test("dashboard initiative page: with lanes by initiative, an epic dropped in another initiative's lane of its column opens Set initiative with that initiative given; in the No initiative lane, No initiative", async () => {
+  const w = page(linked(), { answers: { "/api/preview": { ok: true, result: { changes: [] } } } });
+  const S = w.p.S();
+  S.initiatives.push({ ...S.initiatives[0], id: "other", title: "Other" });
+  const stands = () => true;
+  const own = w.ui.dropEpic(boardCol(), { dim: "initiative", key: "faster-onboarding" }, stands);
+  const other = w.ui.dropEpic(boardCol(), { dim: "initiative", key: "other" }, stands);
+  const none = w.ui.dropEpic(boardCol(), { dim: "initiative", key: "" }, stands);
+  const elsewhere = w.ui.dropEpic(boardCol(), { dim: "initiative", key: "other" }, () => false);
+  const byPriority = w.ui.dropEpic(
+    boardCol("A drag puts an epic under another initiative only."),
+    { dim: "priority", key: "p1" },
+    stands,
+  );
+  const card = w.ui.dragEpic(new El("div"), S.epics[0]);
+  onBoard(w, own, other, none, elsewhere, byPriority, card);
+  dragStart(card);
+  assert.deepEqual(
+    [own, other, none, elsewhere, byPriority].map((c) => c.cls.has("drop-ok")),
+    [false, true, true, false, false],
+    "another initiative's lane and No initiative, in its own column only",
+  );
+  assert.equal(byPriority.querySelector(".col-why").text(), "A drag puts an epic under another initiative only.");
+  other.fire("drop", { preventDefault() {} });
+  assert.equal(dialogTitle(w), "Set initiative");
+  assert.equal(inputsOf(w).length, 0, "the initiative is given by the lane, not typed");
+  assert.match(w.dialog().text(), /Initiative\s*Other/);
+  primaryOf(w).click();
+  await settleUi();
+  assert.deepEqual(w.posts.at(-1), {
+    url: "/api/preview",
+    verb: "epic-initiative",
+    fields: { epic: "PS-X", initiative: "other" },
+  });
+  dragStart(card);
+  none.fire("drop", { preventDefault() {} });
+  assert.equal(dialogTitle(w), "No initiative");
+});
+
 // [dashboard-writes#7] [dashboard-new#4]
 test("dashboard views left: a new item the core made while the views were left says, with the core's reason, that the views were not rebuilt", async () => {
   const after = STATE(writeOf(undefined, { batch: BATCH }));
