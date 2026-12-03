@@ -108,7 +108,7 @@ const writeUi = (() => {
     }
   }
   // A first word that is a name, as gh, git, a path or a branch, keeps its case.
-  const NAMES = new Set(["gh", "git", "origin", "main", "move", "handover", "npm", "node", "projectstore"]);
+  const NAMES = new Set(["gh", "git", "origin", "main", "move", "handover", "assign", "npm", "node", "projectstore"]);
   const sentence = (t) => {
     const first = t.split(/\s/, 1)[0];
     const plain = /^[a-z][a-z'’-]*[,:;]?$/.test(first) && !NAMES.has(first.replace(/[,:;]$/, ""));
@@ -174,7 +174,18 @@ const writeUi = (() => {
     const e = entryOf("handover");
     const f = e && e.fields;
     if (!s || !f || !f.story || !f.from || !f.to || !f.reason) return false;
-    return Boolean(s.assignee) && Boolean(s.column) && s.column !== "Done";
+    // In ToDo, Assign names the holder instead (dashboard-assign, contract 2).
+    return Boolean(s.assignee) && Boolean(s.column) && s.column !== "Done" && s.column !== "ToDo";
+  }
+  // Whether the page offers Assign… and Clear assignee… on a story: the row listed
+  // with its fields, and the core's place for the story (its `assign`, from /api/state).
+  function canAssign(s) {
+    const f = entryOf("assign")?.fields;
+    return Boolean(s && f && f.story && f.to && f.to.kind === "person" && f.reason && s.assign && s.assign.name);
+  }
+  function canClear(s) {
+    const f = entryOf("assign-clear")?.fields;
+    return Boolean(s && f && f.story && f.reason && !f.to && s.assignee && s.assign && s.assign.clear);
   }
 
   // ── drag and drop on the boards ──
@@ -237,23 +248,36 @@ const writeUi = (() => {
     });
     return el;
   }
-  // A story's card: draggable when the story has a move to offer.
-  function dragCard(el, s) {
+  // A story's card: draggable when the story has a move to offer, or, in a cell of a lane by
+  // assignee, when the page offers it Assign…, Clear assignee… or Hand over… (dashboard-assign, contract 10).
+  function dragCard(el, s, cell = null) {
     const moves = movesOf(s);
-    if (!moves.length) return el;
-    return grab(el, { kind: "story", ref: s.ref, to: moves.map((m) => m.to) }, s.ref, `Drag to ${moves.map((m) => WORD[m.to] || m.to).join(" or ")}, or open it for the button`);
+    const holder = !!cell && cell.dim === "assignee" && (canAssign(s) || canClear(s) || canHandOver(s));
+    if (!moves.length && !holder) return el;
+    const where = [moves.length ? `to ${moves.map((m) => WORD[m.to] || m.to).join(" or ")}` : null, holder ? "to another person's lane" : null].filter(Boolean).join(", or ");
+    return grab(el, { kind: "story", ref: s.ref, to: moves.map((m) => m.to) }, s.ref, `Drag ${where}, or open it for the buttons`);
   }
   // A column of the board: a drop target when it is the Backlog or the ToDo
   // column alone and `move` may go there. On a board with lanes, `inLane(ref)`
-  // says whether the story is this lane's: a drag changes the column only.
-  function dropColumn(el, c, inLane = null) {
+  // says whether the story is this lane's: a move changes the column only. In a
+  // cell of a lane by assignee (`cell`), a story of another lane is a matter of
+  // who holds it: laneDrop says what the drop opens, or why the cell takes none.
+  function dropColumn(el, c, inLane = null, cell = null) {
     const names = (c.shows || []).filter((n) => COLUMN_TO[n]);
     const to = names.length === 1 && c.shows.length === 1 ? COLUMN_TO[names[0]] : null;
     const f = moveFields();
-    if (!to || !f || !valuesOf(f.to).some((v) => v.value === to)) return el;
-    el.dataset.dropTo = to;
-    const fits = () => !!dragging && dragging.kind === "story" && dragging.to.includes(to) && (!inLane || inLane(dragging.ref));
-    return dropTarget(el, fits, (d) => openMove(d.ref, to));
+    const moves = !!to && !!f && valuesOf(f.to).some((v) => v.value === to);
+    const lanes = !!cell && cell.dim === "assignee" && !!w()?.can;
+    if (!moves && !lanes) return el;
+    if (moves) el.dataset.dropTo = to;
+    const target = (d) => {
+      if (!d || d.kind !== "story") return null;
+      const lane = lanes ? laneDrop(story(d.ref), c, cell) : null;
+      if (lane) return lane.open || null;
+      if (moves && d.to.includes(to) && (!inLane || inLane(d.ref))) return () => openMove(d.ref, to);
+      return null;
+    };
+    return dropTarget(el, () => !!target(dragging), (d) => target(d)?.());
   }
   // An initiative's card: dragged to record a decision, while the page can decide.
   function dragInitiative(el, i) {
@@ -794,6 +818,12 @@ const writeUi = (() => {
         const input = h("input", { type: "text", class: `field-${name} mono`, "aria-label": label, placeholder: "BILLING", autocomplete: "off", spellcheck: false });
         rows.push(h("label", { class: "f" }, h("span", null, `${label} `, h("i", null, "(its folder's name: a letter or a digit, then letters, digits, . _ or -, such as BILLING)")), input));
         inputs.push({ name, field: f, input, count: null, max: null });
+      } else if (f.kind === "person" && (opts.fixes || []).includes(name) && preset[name]) {
+        // Fixed by the control that opened the dialog (a lane's name, dashboard-assign contract 10):
+        // shown as text, with no input, and sent as it is.
+        fixed[name] = String(preset[name]);
+        const line = opts.lines && opts.lines[name] ? h("div", { class: "faint load-line" }, opts.lines[name](fixed[name]) || "") : null;
+        rows.push(h("div", { class: "f fixed" }, h("span", null, `${f.label || name} `), h("b", { title: fixed[name] }, fixed[name])), line);
       } else if (f.kind === "line" || f.kind === "person") {
         const max = Number(f.max) || null;
         const label = f.label || name;
@@ -802,15 +832,19 @@ const writeUi = (() => {
         if (f.kind === "person") {
           const id = `write-names-${++datalists}`;
           attrs.list = id;
-          list = h("datalist", { id }, namesFor(fixed.from).map((n) => h("option", { value: n })));
+          // The verb may suggest its own names, each with a label (Assign's load).
+          const names = opts.names ? opts.names() : namesFor(fixed.from).map((n) => ({ value: n }));
+          list = h("datalist", { id }, names.map((n) => h("option", n.label ? { value: n.value, label: n.label } : { value: n.value })));
         }
         // A field the item already holds starts as its value (dashboard-initiative, contract 2).
         if (preset[name] !== undefined && preset[name] !== null) attrs.value = String(preset[name]);
         const input = h("input", attrs);
         const count = max ? h("span", { class: "faint count" }, `0/${max}`) : null;
         const hint = f.kind === "line" ? `(one line${max ? `, at most ${max} characters` : ""}${name === "reason" ? `; it is kept in the ${s ? "story's history" : "file"}` : ""})` : max ? `(one name, at most ${max} characters)` : "(one name)";
-        rows.push(h("label", { class: "f" }, h("span", null, `${label} `, h("i", null, hint)), input, count, list));
-        inputs.push({ name, field: f, input, count, max });
+        // A line under the input that follows what is typed (Assign's load line).
+        const under = opts.lines && opts.lines[name] ? h("div", { class: "faint load-line", "aria-live": "polite" }) : null;
+        rows.push(h("label", { class: "f" }, h("span", null, `${label} `, h("i", null, hint)), input, count, list), under);
+        inputs.push({ name, field: f, input, count, max, under });
       }
     }
     const subject = h("div", { class: "faint subject mono" });
@@ -819,6 +853,8 @@ const writeUi = (() => {
     const primary = h("button", { class: "btn primary", type: "button" }, "Preview");
     const cancel = h("button", { class: "btn", type: "button" }, "Cancel");
     let planned = null; // the fields, as JSON, of the plan on screen
+    let previewed = null; // the core's plan on screen
+    let refusedShown = false; // a refused plan on screen, for fields that have changed since
     let inFlight = false;
     // An optional field goes only when it is not empty and differs from the
     // value it opened with (dashboard-initiative, contract 3): a value the page
@@ -851,6 +887,7 @@ const writeUi = (() => {
     };
     const sync = () => {
       for (const x of inputs) {
+        if (x.under) x.under.textContent = opts.lines[x.name](x.input.value.trim()) || "";
         if (!x.count) continue;
         const n = [...x.input.value.trim()].length;
         x.count.textContent = `${n}/${x.max}`;
@@ -876,10 +913,13 @@ const writeUi = (() => {
       inFlight = false;
       if (a.ok) {
         planned = key;
+        previewed = a.result;
         fill(plan, h("div", { class: "plan-h" }, "What will change"), opts.planView(a.result, sent), h("div", { class: "faint" }, landing()));
       } else {
         planned = null;
-        fill(plan, a.result && typeof a.result === "object" && a.result.story ? opts.planView(a.result, sent) : null);
+        // A refused plan stays on screen until a field changes.
+        refusedShown = !!(a.result && typeof a.result === "object" && a.result.story);
+        fill(plan, refusedShown ? opts.planView(a.result, sent) : null);
         showError(a.error);
       }
       sync();
@@ -905,7 +945,7 @@ const writeUi = (() => {
         const b = w()?.batch;
         wrote = (b?.commits || 0) > before;
         // The views' note is part of the line, not folded under Details: it is how a failing view is found.
-        say("ok", [wrote ? opts.doneText(sent) : `Nothing was written: ${opts.sameText(sent)}`, viewsNote(a)].filter(Boolean).join(" "));
+        say("ok", [wrote ? opts.doneText(sent, a.result, previewed) : `Nothing was written: ${opts.sameText(sent)}`, viewsNote(a)].filter(Boolean).join(" "));
       } else {
         planned = null;
         showError(fullError(a));
@@ -925,8 +965,9 @@ const writeUi = (() => {
     cancel.addEventListener("click", () => dlg.close());
     for (const x of inputs) {
       x.input.addEventListener("input", () => {
-        if (planned !== null && !fresh()) {
+        if ((planned !== null && !fresh()) || refusedShown) {
           planned = null;
+          refusedShown = false;
           fill(plan, h("div", { class: "faint" }, opts.changed || "A field changed: Preview again to see what will change."));
         }
         showError(null);
@@ -960,17 +1001,149 @@ const writeUi = (() => {
       sameText: () => `${s.title} is ${WORD[to] || to} already.`,
     });
   }
-  function openHandover(ref) {
+  // `to`, when given (a lane of the board, dashboard-assign contract 10), is fixed: shown as text.
+  function openHandover(ref, to = null) {
     const s = story(ref);
-    if (!s || !canHandOver(s)) return toast("refused", "This story cannot be handed over here", s ? `${s.title} has ${s.assignee ? `the column ${s.column || "none"}` : "no assignee"}; the page offers Hand over on an open story that someone holds.` : `No story ${ref} on the board.`);
-    return openVerb("handover", s, {}, {
+    if (!s || !canHandOver(s)) return toast("refused", "This story cannot be handed over here", s ? `${s.title} has ${s.assignee ? `the column ${s.column || "none"}` : "no assignee"}; the page offers Hand over on a story someone holds once it has left ToDo.` : `No story ${ref} on the board.`);
+    return openVerb("handover", s, to ? { to } : {}, {
+      fixes: to ? ["to"] : [],
       what: () => h("div", { class: "move-what" }, h("b", null, s.title), h("div", { class: "faint" }, `${s.column} · assigned to ${s.assignee}`)),
-      hint: "Name who takes it and why, then Preview to see what will change. Nothing is saved yet.",
+      hint: to ? "Say why in one line, then Preview to see what will change. Nothing is saved yet." : "Name who takes it and why, then Preview to see what will change. Nothing is saved yet.",
       planView: handoverPlan,
       busyWord: "Handing over…",
       doneText: (f) => `${s.title} is ${f.to}'s now.`,
       sameText: (f) => `${s.title} is ${f.to}'s already.`,
     });
+  }
+
+  // ── Who holds a story: Assign… and Clear assignee… (the spec dashboard-assign) ──
+  const personOf = (name) => (S.people || []).find((p) => p && p.name === name) || null;
+  const shortName = (name) => personOf(name)?.short || name;
+  // What the load is counted as of (contract 6): the batch's start while one is open, else the last fetch.
+  function countedAt() {
+    const x = w();
+    const at = x?.batch?.started_at || x?.fetched_at;
+    return at ? ` Counted as of ${new Date(at).toLocaleString()}${x?.batch?.started_at ? ", when your changes started" : ""}.` : "";
+  }
+  // The names Assign suggests (contract 5): the typed-person names without the story's own
+  // assignee, each with its load against its limit when the core counts one.
+  function assignNames(s) {
+    return namesFor(s.assignee).map((n) => {
+      const l = personOf(n)?.load;
+      return l ? { value: n, label: `${n} · ${l.load} of ${l.limit}` } : { value: n };
+    });
+  }
+  // The line under the name (contract 6), for the story `s` and the name typed.
+  function loadLine(s, name) {
+    if (!name) return "";
+    if (s.assignee === name) return `${name} holds this story already.`;
+    const p = personOf(name);
+    if (!p) return `${name} is new to the vault: no story names them and the flow policy does not list them, so no load is counted.`;
+    const l = p.load;
+    if (!l) return `${name} has no WIP limit.`;
+    const load = `${name} holds ${l.load} of ${l.limit}: ${l.held} started and ${l.queued} in ToDo.`;
+    const unread = Number(S.unread) || 0;
+    let tail = "";
+    if (p.kind === "agent" && l.over) tail = " An agent at its limit gets no more work: ProjectStore refuses it.";
+    else if (p.kind === "agent" && unread > 0) tail = ` ${plural(unread, "story file")} could not be read, so the count can be short: ProjectStore refuses an agent with a limit on a short count.`;
+    else if (l.over) tail = " That is at or over the limit: ProjectStore warns and assigns it all the same.";
+    return `${load}${tail}${countedAt()}`;
+  }
+  // `assign`'s plan (contract 7): the holder before and after, the reason, the load and its
+  // warning for a person, and each of the plan's notes in the core's words.
+  function assignPlan(result) {
+    if (!result || typeof result !== "object") return h("div", { class: "faint" }, "The core gave no plan.");
+    const who = (v) => (v ? String(v) : "nobody");
+    const wip = result.wip && typeof result.wip === "object" ? result.wip : null;
+    const notes = Array.isArray(result.notes) ? result.notes.filter((n) => n && n.message) : [];
+    return h(
+      "div",
+      { class: "plan" },
+      kv(["Holder", `${who(result.from)} → ${result.clear ? "nobody" : who(result.to)}`], result.reason ? ["Reason", result.reason] : null, wip ? ["Load", `${wip.assignee} holds ${wip.load} of ${wip.limit} (${wip.held} started, ${wip.queued} in ToDo)`] : null),
+      result.line === null && result.error === null ? h("div", { class: "note" }, result.clear ? "No one holds the story: nothing will change." : `The story is ${who(result.to)}'s already: nothing will change.`) : null,
+      wip && wip.over && !wip.agent ? h("div", { class: "note warn" }, `${wip.assignee} is at or over their WIP limit of ${wip.limit}. The change still goes.`) : null,
+      ...notes.map((n) => h("div", { class: "note" }, String(n.message))),
+      details(kv(["Story", h("span", { class: "mono" }, result.story || "")], result.line ? ["Status log", h("span", { class: "mono" }, result.line)] : null)),
+    );
+  }
+  // After the commit (contract 9): when the holder changed between Preview and the click, say whose it was.
+  const holderNote = (result, previewed) => {
+    const was = (v) => (v ? String(v) : "nobody");
+    if (!result || !previewed || (result.from || "") === (previewed.from || "")) return "";
+    return ` It was ${was(result.from)}'s when the change was written, not ${was(previewed.from)}'s.`;
+  };
+  // `to`, when given (a lane of the board, contract 10), is fixed: shown as text with its load line.
+  function openAssign(ref, to = null) {
+    const s = story(ref);
+    if (!s || !canAssign(s)) return toast("refused", "This story cannot be assigned here", s ? assignWhy(s) : `No story ${ref} on the board.`);
+    return openVerb("assign", s, to ? { to } : {}, {
+      fixes: to ? ["to"] : [],
+      names: () => assignNames(s),
+      lines: { to: (name) => loadLine(s, name) },
+      what: () => h("div", { class: "move-what" }, h("b", null, s.title), h("div", { class: "faint" }, `${s.column} · ${s.assignee ? `assigned to ${s.assignee}` : "no one holds it"}`)),
+      hint: to ? "Say why in one line, then Preview to see what will change. Nothing is saved yet." : "Name who holds it and why, then Preview to see what will change. Nothing is saved yet.",
+      planView: assignPlan,
+      busyWord: "Assigning…",
+      doneText: (f, result, previewed) => `${s.title} is ${f.to}'s now.${holderNote(result, previewed)}`,
+      sameText: (f) => `${s.title} is ${f.to}'s already.`,
+    });
+  }
+  function openClear(ref) {
+    const s = story(ref);
+    if (!s || !canClear(s)) return toast("refused", "This story's assignee cannot be cleared here", s ? (s.assignee ? `${s.title} is in ${s.column || s.status}; the assignee is cleared only in the Backlog or ToDo.` : `No one holds ${s.title}.`) : `No story ${ref} on the board.`);
+    return openVerb("assign-clear", s, {}, {
+      what: () => h("div", { class: "move-what" }, h("b", null, s.title), h("div", { class: "faint" }, `${s.column} · assigned to ${s.assignee} → nobody`)),
+      hint: "Say why in one line, then Preview to see what will change. Nothing is saved yet.",
+      planView: assignPlan,
+      busyWord: "Clearing…",
+      doneText: (f, result, previewed) => `No one holds ${s.title} now.${holderNote(result, previewed)}`,
+      sameText: () => `No one holds ${s.title} already.`,
+    });
+  }
+  // Why the page offers no Assign… on a story, and what fits instead (contract 11).
+  function assignWhy(s) {
+    if (!s) return "Select or open a story first: J and K move the selection.";
+    if (!entryOf("assign")) return "The page cannot assign now: nothing changes from it.";
+    // In the Backlog by its status (the core clears there): its holder is named in ToDo.
+    if (s.column === "Backlog" && s.assign && s.assign.clear) return "It is in the Backlog: a holder is named in ToDo. Move it there first (T).";
+    if (canHandOver(s)) return s.column === "In Progress" || s.column === "Review" ? "Its work has started: give it to another person with Hand over." : "Give it to another person with Hand over, in its panel.";
+    if ((s.column === "In Progress" || s.column === "Review") && !s.assignee) return "Its work has started and no one holds it, so there is no one to give it from.";
+    return `It is ${s.status}: a story done, set aside or with a status no column names takes no holder.`;
+  }
+  // The key A (contract 11): Assign… on the current story, else one line why.
+  function assignKey(s) {
+    if (s && canAssign(s)) return openAssign(s.ref);
+    return toast("info", assignWhy(s));
+  }
+
+  // ── the person lanes (contract 10) and the cells that take no card (contract 12) ──
+  // On the board of stories with lanes by assignee, what a drop of story `s` in this lane's cell
+  // of column `c` opens, { open }, or why it takes no card, { why }; null when the cell is the
+  // story's own lane, or the board has no lanes by assignee: a move within the lane, as before.
+  function laneDrop(s, c, cell) {
+    if (!s || !cell || cell.dim !== "assignee") return null;
+    const key = cell.key || "";
+    if ((s.assignee || "") === key) return null;
+    if (!(c.shows || []).includes(s.column)) return { why: "One change at a time: move the story within its own lane, or give it to another person within its column." };
+    if (key) {
+      const p = personOf(key);
+      if (p && p.left) return { why: `${shortName(key)} has left: no story is given to them.` };
+      if (canAssign(s)) return { open: () => openAssign(s.ref, key) };
+      if (s.column === "Backlog") return s.assignee ? { why: "In the Backlog a holder is not changed by a drag: hand it over from the story's panel." } : { why: "A story in the Backlog gets its holder in ToDo: move it there first." };
+      if (canHandOver(s)) return { open: () => openHandover(s.ref, key) };
+      if (!s.assignee && (s.column === "In Progress" || s.column === "Review")) return { why: "No one holds this story, so there is no one to give it from." };
+      return { why: entryOf("assign") ? "The page offers no change of holder for this story." : "The page cannot change who holds a story now." };
+    }
+    if (canClear(s)) return { open: () => openClear(s.ref) };
+    if (s.column === "In Progress" || s.column === "Review") return { why: "Started work keeps a holder: give it to another person instead." };
+    if (s.assignee && s.assign && !s.assign.clear && s.column === "Backlog") return { why: "Its assignee is cleared only in the Backlog or ToDo, and its status names neither." };
+    return { why: "The page cannot clear who holds this story now." };
+  }
+  // The line a cell gives during a drag (contract 12): "" when it takes the card, null when the
+  // lane is no matter of who holds the story.
+  function laneWhy(s, c, cell) {
+    const r = laneDrop(s, c, cell);
+    return r ? r.why || "" : null;
   }
 
   // ── An initiative's decision and fields, an epic's initiative (the spec dashboard-initiative) ──
@@ -1453,22 +1626,29 @@ const writeUi = (() => {
 
   // The story's side panel: its moves, as buttons (the keyboard's way to the
   // drag), and Hand over when the story can be handed over.
+  // The holder's actions a story has (dashboard-assign, contract 2): Assign…, Clear assignee…, Hand over….
+  function holderActs(s) {
+    const out = [];
+    if (canAssign(s)) out.push({ focus: "assign", label: `${entryOf("assign").label || "Assign"}…`, run: () => openAssign(s.ref), kw: "assign assignee holder person agent todo write" });
+    if (canClear(s)) out.push({ focus: "assign-clear", label: `${entryOf("assign-clear").label || "Clear assignee"}…`, run: () => openClear(s.ref), kw: "clear unassign assignee holder nobody write" });
+    if (canHandOver(s)) out.push({ focus: "handover", label: `${entryOf("handover").label || "Hand over"}…`, run: () => openHandover(s.ref), kw: "handover assignee give person write" });
+    return out;
+  }
   function storyButtons(s) {
     const moves = movesOf(s);
-    const hand = canHandOver(s) ? entryOf("handover") : null;
-    if (!moves.length && !hand) return null;
+    const acts = holderActs(s);
+    if (!moves.length && !acts.length) return null;
     return h(
       "div",
       { class: "row write-acts" },
       moves.map((m) => h("button", { class: "btn", type: "button", "data-focus": `move-${m.to}`, disabled: !!busy, onclick: () => openMove(s.ref, m.to) }, `${m.label}…`)),
-      hand ? h("button", { class: "btn", type: "button", "data-focus": "handover", disabled: !!busy, onclick: () => openHandover(s.ref) }, `${hand.label || "Hand over"}…`) : null,
+      acts.map((a) => h("button", { class: "btn", type: "button", "data-focus": a.focus, disabled: !!busy, onclick: a.run }, a.label)),
     );
   }
-  // The palette's commands: a story's moves and its handover, and the batch's Send and Discard.
+  // The palette's commands: a story's moves and its holder's actions, and the batch's Send and Discard.
   function storyCommands(s) {
     const out = movesOf(s).map((m) => ({ label: `${m.label}…`, run: () => openMove(s.ref, m.to), kw: "move status todo backlog planned write" }));
-    const hand = canHandOver(s) ? entryOf("handover") : null;
-    if (hand) out.push({ label: `${hand.label || "Hand over"}…`, run: () => openHandover(s.ref), kw: "handover assignee give person write" });
+    for (const a of holderActs(s)) out.push({ label: a.label, run: a.run, kw: a.kw });
     return out;
   }
   function rootCommands() {
@@ -1489,5 +1669,5 @@ const writeUi = (() => {
 
   // The editor's save (dashboard-editor, contract 9): the core's edit verb as edit-doc, through the one POST.
   const saveDoc = (fields) => post("/api/action", { verb: "edit-doc", fields });
-  return { post, saveDoc, viewsNote, movesOf, canHandOver, namesFor, dragCard, dropColumn, dragInitiative, dropInitiative, dragEpic, dropEpic, openMove, openHandover, openVerb, openCreate, openDecide, openFields, openLink, openUnlink, itemButtons, itemCommands, newOnRow, itemCreateCommands, createEntry, createRefusal, newHint, newFields, saveNew, finishNew, newLevel, newButton, canRank, dragTreeRow, rankKey, openRank, confirmSend, confirmDiscard, refresh, paint, footLine, storyButtons, storyCommands, rootCommands, boot, sendWords, carryWords, ROUTES };
+  return { post, saveDoc, viewsNote, movesOf, canHandOver, canAssign, canClear, namesFor, assignNames, loadLine, assignPlan, openAssign, openClear, assignWhy, assignKey, laneDrop, laneWhy, dragCard, dropColumn, dragInitiative, dropInitiative, dragEpic, dropEpic, openMove, openHandover, openVerb, openCreate, openDecide, openFields, openLink, openUnlink, itemButtons, itemCommands, newOnRow, itemCreateCommands, createEntry, createRefusal, newHint, newFields, saveNew, finishNew, newLevel, newButton, canRank, dragTreeRow, rankKey, openRank, confirmSend, confirmDiscard, refresh, paint, footLine, storyButtons, storyCommands, rootCommands, boot, sendWords, carryWords, ROUTES };
 })();

@@ -25,14 +25,13 @@ import { join } from "node:path";
 import { packageCommand, shellQuote } from "./harness.mjs";
 import { loadLayout, folderByKind, readVaultConfig, fromTerminalIn, nowIso } from "./lib.mjs";
 import { normaliseVaultPath, DEFAULT_LAYOUT, DEFAULT_LANGUAGE } from "./binding.mjs";
-import { STATUS_COLUMNS, storyState } from "./stages.mjs";
+import { placeOf, placeRefusal, wipOf } from "./assign-rules.mjs";
 import { oneLine, logLine } from "./status-log.mjs";
 import { changeAssignee, CHANGED_MEANWHILE } from "./status-change.mjs";
 import { nodeWriteRecorder } from "./write-record.mjs";
 import { readFlowStories } from "./flow-stories.mjs";
 import { storyFacts } from "./flow-counts.mjs";
 import { leftDateOf, refusedName, isAgentName, isEmailAddress } from "./flow-policy.mjs";
-import { personWip } from "./next.mjs";
 import { resolveStory } from "./move.mjs";
 
 export const ACTOR = "assign";
@@ -51,44 +50,8 @@ function isDirectory(p) {
   }
 }
 
-// Where a story stands for this verb (contract 2): "done" or "set-aside" by
-// storyState first, then its board column by the status table's own keys,
-// else "unknown" (an empty status, a typo), which no column names.
-export function placeOf(status) {
-  const state = storyState(status);
-  if (state !== "open") return state;
-  const s = String(status ?? "")
-    .trim()
-    .toLowerCase();
-  return Object.hasOwn(STATUS_COLUMNS, s) ? STATUS_COLUMNS[s] : "unknown";
-}
-
-// Contract 2: the refusal for a story in `place`, or null. `ref` names it.
-export function placeRefusal({ ref, place, status, clear }) {
-  const shown = status ? String(status) : "no status";
-  if (place === "done" || place === "set-aside")
-    return `${ref} is ${shown}, ${place === "done" ? "closed" : "set aside"}: assign writes only a story in the Backlog or ToDo`;
-  if (place === "In Progress" || place === "Review")
-    return `${ref} is ${shown}, work that has started: give it to another person with handover`;
-  if (place === "unknown")
-    return `${ref} has ${status ? `the status ${shown}` : "no status"}, which no board column names: assign writes only a story in the Backlog or ToDo`;
-  if (!clear && place === "Backlog")
-    return `${ref} is ${shown}, in the Backlog: assign names a holder only in ToDo; put it there first with move ${ref} todo`;
-  return null;
-}
-
-// Contract 4: the load a name carries against its limit, its stories in In
-// Progress and Review as `next` counts them (awaiting close not counted) and
-// its stories in ToDo. Returns null with no limit, or {assignee, held,
-// queued, load, limit, over, agent}; an agent over is refused, a person warned.
-export function wipOf(facts, vaultCfg, name) {
-  const w = personWip(facts, vaultCfg, name);
-  if (w.limit === null) return null;
-  const held = w.held.length;
-  const queued = facts.filter((f) => f.column === "ToDo" && f.assignee === name).length;
-  const load = held + queued;
-  return { assignee: name, held, queued, load, limit: w.limit, over: load >= w.limit, agent: isAgentName(name) };
-}
+// Where a story stands (contract 2) and the load a name carries (contract 4)
+// live in assign-rules.mjs, which reads no file, so the dashboard reads them too.
 
 const loadText = (wip) =>
   `${wip.assignee} holds ${wip.load} (${wip.held} in In Progress and Review, ${wip.queued} in ToDo)`;

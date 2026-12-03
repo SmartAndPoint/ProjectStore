@@ -67,9 +67,10 @@ const byPlace = (a, b) => cmp(a.place ?? Infinity, b.place ?? Infinity) || cmp(a
 // A small mark on a row whose place is set by hand (contract 9).
 const rankMark = (kind) =>
   h("span", { class: "rank-mark", title: `Placed by hand: someone dragged it to this place. ${kind === "epic" ? "Epics without this mark stand by their id." : "Stories without this mark stand by status, then priority."}` }, "⇅");
+// A name without the core's agent prefix, as /api/state gives it (dashboard-assign, contract 3).
+const shortOf = (name) => S?.people?.find((p) => p.name === name)?.short ?? name;
 const initials = (name) =>
-  name
-    .replace(/^agent:/, "")
+  shortOf(name)
     .split(/\s+/)
     .map((w) => w[0])
     .join("")
@@ -129,29 +130,10 @@ function epicStories(id) {
 }
 
 // ── server ──
-// The people are the flow policy's, and every assignee the policy does not
-// list, so that a vault with no policy still has its people.
-function withAssignees(state) {
-  const known = new Set(state.people.map((p) => p.name));
-  const working = (s) => s.column === "In Progress" || s.column === "Review";
-  for (const name of state.assignees || []) {
-    if (known.has(name)) continue;
-    const mine = state.stories.filter((s) => s.assignee === name);
-    state.people.push({
-      name,
-      kind: name.startsWith("agent:") ? "agent" : "person",
-      time: null,
-      limit: null,
-      inPolicy: false,
-      held: mine.filter((s) => working(s) && !s.awaiting).length,
-      awaiting: mine.filter((s) => working(s) && s.awaiting).length,
-      queued: mine.filter((s) => s.column === "ToDo").length,
-    });
-  }
-  return state;
-}
+// The people come as the server reads them: the flow policy's, then every
+// assignee it does not list, each with its kind and short name by the core's rule.
 async function fetchState() {
-  S = withAssignees(await (await fetch("/api/state")).json());
+  S = await (await fetch("/api/state")).json();
 }
 // Read the vault again: the state, the list of documents, and the open item.
 async function load() {

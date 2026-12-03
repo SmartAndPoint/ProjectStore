@@ -542,7 +542,6 @@ function page(S, { answers = {}, state = null } = {}) {
     openPalette: (level) => palettes.push(level),
     loadArtifacts: async () => {},
     fetchItem() {},
-    withAssignees: (s) => s,
     fetch: async (url, opts = {}) => {
       if (url === "/api/state") {
         if (state instanceof Error) throw state;
@@ -1271,4 +1270,423 @@ test("dashboard views left: a new item the core made while the views were left s
   assert.match(w.els["#write"].text(), /were not rebuilt \(kanban\.md: EISDIR/);
   assert.match(w.els["#write"].text(), /Your change does not need them/);
   assert.deepEqual(w.opened, [["story", "PS-X/story-faster-login"]]);
+});
+
+// ─── The page's assign rows (dashboard-assign): the page's half of contract 2, 5 to 7, 9 to 12 ───
+
+const sto = (id, status, column, assignee, name, clear) => ({
+  ref: `PS-X/${id}`,
+  epic: "PS-X",
+  title: id,
+  rel: `epics/PS-X/stories/${id}.md`,
+  status,
+  column,
+  priority: "p2",
+  subtasks: [],
+  place: 0,
+  assignee,
+  assign: { name, clear },
+});
+const load = (assignee, held, queued, limit, agent = false) => ({
+  assignee,
+  held,
+  queued,
+  load: held + queued,
+  limit,
+  over: held + queued >= limit,
+  agent,
+});
+const person = (name, more = {}) => ({
+  name,
+  kind: name.startsWith("agent:") ? "agent" : "person",
+  short: name.startsWith("agent:") ? name.slice(6) : name,
+  left: null,
+  limit: null,
+  held: 0,
+  awaiting: 0,
+  queued: 0,
+  load: null,
+  ...more,
+});
+// A state with people of each kind and stories in each place the core reads.
+function holders(write = writeOf()) {
+  const S = STATE(write);
+  S.people = [
+    person("Ann", { load: load("Ann", 1, 0, 2) }),
+    person("Bea"),
+    person("Cid", { left: "2026-11-01" }),
+    person("Dee", { load: load("Dee", 2, 0, 2) }),
+    person("agent:claude", { load: load("agent:claude", 1, 0, 1, true) }),
+    person("agent:bot", { load: load("agent:bot", 0, 0, 2, true) }),
+  ];
+  S.unread = 0;
+  S.stories = [
+    sto("t-free", "todo", "ToDo", "", true, true),
+    sto("t-ann", "todo", "ToDo", "Ann", true, true),
+    sto("t-bea", "todo", "ToDo", "Bea", true, true),
+    sto("b-ann", "planned", "Backlog", "Ann", false, true),
+    sto("b-free", "planned", "Backlog", "", false, true),
+    sto("ip-ann", "in-progress", "In Progress", "Ann", false, false),
+    sto("ip-free", "in-progress", "In Progress", "", false, false),
+    sto("dn", "done", "Done", "Ann", false, false),
+  ];
+  return S;
+}
+const st = (w, id) => w.p.S().stories.find((s) => s.ref === `PS-X/${id}`);
+// A cell of a lane by assignee, wired as views.js wires it: its reason from laneWhy.
+function laneCell(w, name, key) {
+  const c = { name, shows: [name] };
+  const cell = { dim: "assignee", key };
+  const el = boardCol();
+  el.dataset = {};
+  el._why = (d) =>
+    w.ui.laneWhy(
+      w.p.S().stories.find((s) => s.ref === d.ref),
+      c,
+      cell,
+    ) ?? "";
+  const inLane = (ref) => (w.p.S().stories.find((s) => s.ref === ref)?.assignee || "") === key;
+  return w.ui.dropColumn(el, c, inLane, cell);
+}
+const laneCard = (w, s) => w.ui.dragCard(new El("div"), s, { dim: "assignee", key: s.assignee || "" });
+
+// [dashboard-assign#2]
+test("dashboard assign page: Assign on a ToDo story, Clear assignee on a held Backlog or ToDo story, Hand over on a held story out of ToDo, the palette's same lines; none on a page that cannot write", () => {
+  const w = page(holders());
+  const words = (id) =>
+    w.ui
+      .storyButtons(st(w, id))
+      ?.all()
+      .filter((e) => e.tag === "button")
+      .map((b) => b.text()) ?? [];
+  assert.deepEqual(words("t-free"), ["Back to Backlog…", "Assign…"]);
+  assert.deepEqual(words("t-ann"), ["Back to Backlog…", "Assign…", "Clear assignee…"]);
+  assert.deepEqual(words("b-ann"), ["Move to ToDo…", "Clear assignee…", "Hand over…"]);
+  assert.deepEqual(words("ip-ann"), ["Hand over…"]);
+  assert.deepEqual(words("dn"), []);
+  assert.deepEqual(
+    plain(w.ui.storyCommands(st(w, "t-ann"))).map((c) => c.label),
+    ["Back to Backlog…", "Assign…", "Clear assignee…"],
+  );
+  const ro = page(holders(writeOf(undefined, { can: false, reason: "read-only for the test" })));
+  for (const id of ["t-free", "t-ann", "b-ann"]) {
+    assert.equal(ro.ui.canAssign(st(ro, id)), false, id);
+    assert.equal(ro.ui.canClear(st(ro, id)), false, id);
+  }
+});
+
+// [dashboard-assign#5]
+test("dashboard assign page: Assign suggests the names with their load, without the story's holder or anyone left; Hand over suggests names alone", () => {
+  const w = page(holders());
+  w.ui.openAssign("PS-X/t-bea");
+  assert.equal(dialogTitle(w), "Assign");
+  const options = w
+    .dialog()
+    .all()
+    .filter((e) => e.tag === "option");
+  assert.deepEqual(
+    options.map((o) => [o.value ?? o.attrs.value, o.attrs.label ?? o.label ?? null]),
+    [
+      ["Ann", "Ann · 1 of 2"],
+      ["Dee", "Dee · 2 of 2"],
+      ["agent:bot", "agent:bot · 0 of 2"],
+      ["agent:claude", "agent:claude · 1 of 1"],
+    ],
+  );
+  const h = page(holders());
+  h.ui.openHandover("PS-X/ip-ann");
+  const names = h
+    .dialog()
+    .all()
+    .filter((e) => e.tag === "option");
+  assert.ok(names.length > 0);
+  assert.ok(
+    names.every((o) => o.attrs.label === undefined),
+    "names alone",
+  );
+});
+
+// [dashboard-assign#6]
+test("dashboard assign page: the line under the name says the load, the core's refusal of an agent at its limit or on a short count, the warning for a person, no limit, a new name, and the time it is counted as of", () => {
+  const w = page(holders());
+  const s = st(w, "t-ann");
+  const line = (n) => w.ui.loadLine(s, n);
+  assert.match(
+    line("agent:claude"),
+    /agent:claude holds 1 of 1: 1 started and 0 in ToDo\. An agent at its limit gets no more work: ProjectStore refuses it\. Counted as of /,
+  );
+  assert.doesNotMatch(line("agent:bot"), /refuses/);
+  w.p.S().unread = 1;
+  assert.match(
+    line("agent:bot"),
+    /could not be read, so the count can be short: ProjectStore refuses an agent with a limit on a short count\. Counted as of/,
+  );
+  assert.match(line("Dee"), /Dee holds 2 of 2.*ProjectStore warns and assigns it all the same/);
+  assert.equal(line("Bea"), "Bea has no WIP limit.");
+  assert.match(line("Zoe"), /^Zoe is new to the vault/);
+  assert.doesNotMatch(line("Zoe"), /holds \d/);
+  assert.equal(line("Ann"), "Ann holds this story already.");
+  // In the dialog the line follows what is typed.
+  w.ui.openAssign("PS-X/t-ann");
+  const [to] = inputsOf(w);
+  type(to, "Bea");
+  assert.match(w.dialog().text(), /Bea has no WIP limit\./);
+});
+
+// [dashboard-assign#7]
+test("dashboard assign page: Preview shows the holder before and after, the load with the warning for a person, the core's notes, and nothing to change for the same holder", () => {
+  const w = page(holders());
+  const base = { story: "PS-X/t-free", from: "", reason: "r", clear: false, unread: 0, notes: [], error: null };
+  const over = w.ui.assignPlan({ ...base, to: "Dee", line: "x", wip: load("Dee", 2, 0, 2) }).text();
+  assert.match(over, /nobody → Dee/);
+  assert.match(over, /Dee holds 2 of 2/);
+  assert.match(over, /Dee is at or over their WIP limit of 2\. The change still goes\./);
+  const unseen = w.ui
+    .assignPlan({
+      ...base,
+      to: "Zoe",
+      line: "x",
+      wip: null,
+      notes: [
+        {
+          id: "person-unseen",
+          message: "Zoe: no story names them as assignee and flow.people does not list them; check the spelling.",
+        },
+      ],
+    })
+    .text();
+  assert.match(unseen, /check the spelling/);
+  const same = w.ui.assignPlan({ ...base, from: "Ann", to: "Ann", line: null, wip: null }).text();
+  assert.match(same, /nothing will change/);
+  const cleared = w.ui.assignPlan({ ...base, from: "Ann", to: null, clear: true, line: "x", wip: null }).text();
+  assert.match(cleared, /Ann → nobody/);
+});
+
+// [dashboard-assign#8]
+test("dashboard assign page: a refusal shows the core's words and plan, and a changed name takes the refused plan off the screen (edge)", async () => {
+  const refused = {
+    story: "PS-X/t-free",
+    from: "",
+    to: "agent:claude",
+    reason: "r",
+    clear: false,
+    line: null,
+    wip: load("agent:claude", 1, 0, 1, true),
+    unread: 0,
+    notes: [],
+    error:
+      "agent:claude holds 1 (1 in In Progress and Review, 0 in ToDo) and its WIP limit is 1: an agent is given no work past its limit",
+  };
+  const w = page(holders(), {
+    answers: { "/api/preview": { ok: false, status: 200, result: refused, error: refused.error } },
+  });
+  w.ui.openAssign("PS-X/t-free");
+  const [to, reason] = inputsOf(w);
+  type(to, "agent:claude");
+  type(reason, "r");
+  primaryOf(w).click();
+  await settleUi();
+  assert.match(w.dialog().text(), /an agent is given no work past its limit/);
+  assert.match(w.dialog().text(), /nobody → agent:claude/);
+  type(to, "Bea");
+  assert.doesNotMatch(w.dialog().text(), /nobody → agent:claude/, "the refused plan goes when the name changes");
+  assert.equal(primaryOf(w).text(), "Preview");
+});
+
+// [dashboard-assign#9]
+test("dashboard assign page: when the holder changed between Preview and the click, the page says whose the story was (edge)", async () => {
+  const plan = {
+    story: "PS-X/t-ann",
+    from: "Ann",
+    to: "Bea",
+    reason: "r",
+    clear: false,
+    line: "x",
+    wip: null,
+    unread: 0,
+    notes: [],
+    error: null,
+  };
+  const after = writeOf(undefined, {
+    batch: { branch: "dashboard/p/x", started_at: "2026-11-25T08:00:00.000Z", commits: 1, pull_request: null },
+  });
+  const w = page(holders(), {
+    answers: {
+      "/api/preview": { ok: true, result: plan },
+      "/api/action": { ok: true, result: { ...plan, from: "Cid", write: true }, write: after },
+    },
+  });
+  w.ui.openAssign("PS-X/t-ann");
+  const [to, reason] = inputsOf(w);
+  type(to, "Bea");
+  type(reason, "r");
+  primaryOf(w).click();
+  await settleUi();
+  primaryOf(w).click();
+  await settleUi();
+  assert.match(w.els["#write"].text(), /T-ann is Bea's now\. It was Cid's when the change was written, not Ann's\./);
+});
+
+// [dashboard-assign#10]
+test("dashboard assign page: in a lane by assignee a ToDo story dropped in another person's lane opens Assign with that person fixed, Unassigned opens Clear assignee, a started story in another lane opens Hand over; nothing is posted by the drop", async () => {
+  const w = page(holders(), {
+    answers: {
+      "/api/preview": {
+        ok: true,
+        result: {
+          story: "PS-X/t-free",
+          from: "",
+          to: "Bea",
+          reason: "r",
+          clear: false,
+          line: "x",
+          wip: null,
+          notes: [],
+          error: null,
+        },
+      },
+    },
+  });
+  const bea = laneCell(w, "ToDo", "Bea");
+  const card = laneCard(w, st(w, "t-free"));
+  onBoard(w, bea, card);
+  assert.equal(card.draggable, true);
+  dragStart(card);
+  assert.ok(bea.cls.has("drop-ok"), "another person's ToDo cell takes it");
+  bea.fire("drop", { preventDefault() {} });
+  assert.equal(dialogTitle(w), "Assign");
+  assert.deepEqual(w.posts, [], "the drop sends nothing");
+  const inputs = inputsOf(w);
+  assert.equal(inputs.length, 1, "the name is the lane's, not typed: only the reason is");
+  assert.match(w.dialog().text(), /To\s*Bea/);
+  assert.match(w.dialog().text(), /Bea has no WIP limit\./, "the load line under the fixed name");
+  type(inputs[0], "r");
+  primaryOf(w).click();
+  await settleUi();
+  assert.deepEqual(plain(w.posts[0].fields), { story: "PS-X/t-free", to: "Bea", reason: "r" });
+
+  const c = page(holders());
+  const none = laneCell(c, "ToDo", "");
+  const cardAnn = laneCard(c, st(c, "t-ann"));
+  onBoard(c, none, cardAnn);
+  dragStart(cardAnn);
+  none.fire("drop", { preventDefault() {} });
+  assert.equal(dialogTitle(c), "Clear assignee");
+
+  const h = page(holders());
+  const beaIp = laneCell(h, "In Progress", "Bea");
+  const ipCard = laneCard(h, st(h, "ip-ann"));
+  onBoard(h, beaIp, ipCard);
+  assert.equal(ipCard.draggable, true, "a held started story is draggable in a lane by assignee");
+  dragStart(ipCard);
+  beaIp.fire("drop", { preventDefault() {} });
+  assert.equal(dialogTitle(h), "Hand over");
+  assert.equal(inputsOf(h).length, 1, "only the reason");
+  assert.match(h.dialog().text(), /From\s*Ann/);
+  assert.match(h.dialog().text(), /To\s*Bea/);
+});
+
+// [dashboard-assign#10]
+test("dashboard assign page: a page that cannot write, or one whose verbs have no handover, makes no started card draggable; on a board without lanes by assignee it is not either (failure)", () => {
+  const ro = page(holders(writeOf(undefined, { can: false, reason: "read-only for the test" })));
+  assert.notEqual(laneCard(ro, st(ro, "ip-ann")).draggable, true);
+  const noHand = page(holders(writeOf(JSON.parse(JSON.stringify(WRITE_VERBS)).filter((v) => v.verb !== "handover"))));
+  assert.notEqual(laneCard(noHand, st(noHand, "ip-ann")).draggable, true);
+  const w = page(holders());
+  assert.notEqual(w.ui.dragCard(new El("div"), st(w, "ip-ann"), { dim: "priority", key: "p2" }).draggable, true);
+});
+
+// [dashboard-assign#12]
+test("dashboard assign page: a cell that takes no card says why, the first reason that applies: hand over from the panel, ToDo first, started work keeps a holder, the person has left, one change at a time", () => {
+  const w = page(holders());
+  const cases = [
+    ["b-ann", "Backlog", "Bea", /hand it over from the story's panel/],
+    ["b-free", "Backlog", "Bea", /move it there first/],
+    ["ip-ann", "In Progress", "", /Started work keeps a holder/],
+    ["t-free", "ToDo", "Cid", /Cid has left/],
+    ["t-free", "Backlog", "Bea", /One change at a time/],
+  ];
+  for (const [id, col, key, why] of cases) {
+    const cell = laneCell(w, col, key);
+    const card = laneCard(w, st(w, id));
+    onBoard(w, cell, card);
+    dragStart(card);
+    assert.ok(!cell.cls.has("drop-ok"), `${id} in ${key || "Unassigned"}'s ${col}`);
+    assert.match(cell.querySelector(".col-why").text(), why, `${id} in ${key || "Unassigned"}'s ${col}`);
+    let stopped = false;
+    cell.fire("drop", { preventDefault: () => (stopped = true) });
+    assert.ok(!stopped && w.dialog().hidden, "the drop is ignored");
+    card.fire("dragend");
+  }
+});
+
+// [dashboard-assign#11]
+test("dashboard assign page: A opens Assign on a ToDo story; on a Backlog story it names T, on a held started story Hand over; on a done story, a page that cannot write or no story it says why and opens nothing", () => {
+  const w = page(holders());
+  w.ui.assignKey(st(w, "t-free"));
+  assert.equal(dialogTitle(w), "Assign");
+  const k = page(holders());
+  for (const [s, why] of [
+    [st(k, "b-free"), /Move it there first \(T\)/],
+    [st(k, "ip-ann"), /Hand over/],
+    [st(k, "dn"), /takes no holder/],
+    [null, /Select or open a story first/],
+  ]) {
+    k.ui.assignKey(s);
+    assert.ok(k.dialog().hidden, "nothing opens");
+    assert.match(String(k.toasts.at(-1)[1]), why);
+  }
+  const ro = page(holders(writeOf(undefined, { can: false, reason: "read-only for the test" })));
+  ro.ui.assignKey(st(ro, "t-free"));
+  assert.ok(ro.dialog().hidden);
+  assert.match(String(ro.toasts.at(-1)[1]), /cannot assign now/);
+});
+
+// [dashboard-assign#11]
+test("dashboard assign page: A on a started story no one holds says there is no one to give it from; on a page whose verbs have no assign, that it cannot assign now (edge)", () => {
+  const w = page(holders());
+  w.ui.assignKey(st(w, "ip-free"));
+  assert.ok(w.dialog().hidden);
+  assert.match(String(w.toasts.at(-1)[1]), /no one to give it from/);
+  const noAssign = page(holders(writeOf(JSON.parse(JSON.stringify(WRITE_VERBS)).filter((v) => v.verb !== "assign"))));
+  noAssign.ui.assignKey(st(noAssign, "t-free"));
+  assert.ok(noAssign.dialog().hidden);
+  assert.match(String(noAssign.toasts.at(-1)[1]), /cannot assign now/);
+});
+
+// [dashboard-assign#6]
+test("dashboard assign page: with a batch open, the load line is counted as of the batch's start", () => {
+  const started = "2026-11-25T09:30:00.000Z";
+  const w = page(
+    holders(
+      writeOf(undefined, { batch: { branch: "dashboard/p/x", started_at: started, commits: 1, pull_request: null } }),
+    ),
+  );
+  const line = w.ui.loadLine(st(w, "t-free"), "Ann");
+  assert.ok(line.includes(new Date(started).toLocaleString()), line);
+  assert.match(line, /when your changes started/);
+  const v = page(holders());
+  assert.doesNotMatch(v.ui.loadLine(st(v, "t-free"), "Ann"), /when your changes started/);
+});
+
+// [dashboard-assign#10] [dashboard-assign#12]
+test("dashboard assign page: a ToDo story held by Ann dropped in Bea's lane opens Assign with Bea; a held story whose status no column names takes no Unassigned cell and says why (edge)", () => {
+  const w = page(holders());
+  const bea = laneCell(w, "ToDo", "Bea");
+  const card = laneCard(w, st(w, "t-ann"));
+  onBoard(w, bea, card);
+  dragStart(card);
+  bea.fire("drop", { preventDefault() {} });
+  assert.equal(dialogTitle(w), "Assign");
+  assert.match(w.dialog().text(), /assigned to Ann/);
+  assert.match(w.dialog().text(), /To\s*Bea/);
+  const u = page(holders());
+  u.p.S().stories.push(sto("bk-ann", "blocked", "Backlog", "Ann", false, false));
+  const none = laneCell(u, "Backlog", "");
+  const odd = laneCard(u, st(u, "bk-ann"));
+  assert.equal(odd.draggable, true, "Hand over is offered on it, so it is draggable");
+  onBoard(u, none, odd);
+  dragStart(odd);
+  assert.ok(!none.cls.has("drop-ok"));
+  assert.match(none.querySelector(".col-why").text(), /cleared only in the Backlog or ToDo/);
 });

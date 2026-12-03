@@ -123,6 +123,13 @@ export function readFacts(ctx) {
   const read = epicsPath ? ctx.flowStories.readFlowStories(ctx.vault, epicsPath) : { stories: [], unread: 0 };
   return { facts: read.stories.filter((s) => insideVault(ctx, s.rel)).map(ctx.flowCounts.storyFacts), unread: read.unread };
 }
+function assignPlaces(ctx, f) {
+  const rules = ctx.assignRules;
+  const status = f.fm?.status;
+  const place = rules.placeOf(status);
+  const refused = (clear) => rules.placeRefusal({ ref: `${f.epic}/${f.slug}`, place, status, clear }) !== null;
+  return { name: !refused(false), clear: !refused(true) };
+}
 function readStories(ctx, now) {
   const { facts, unread } = readFacts(ctx);
   const list = facts.map((f) => {
@@ -140,6 +147,9 @@ function readStories(ctx, now) {
       ranked: ctx.rank.rankOf(f.fm) !== null,
       place: null,
       assignee: f.assignee,
+      // Where the core's assign writes (dashboard-assign, contract 2): a name, a clear, by the
+      // story's own status as the core reads it, never the board's column or the defaulted status.
+      assign: assignPlaces(ctx, f),
       variant: f.fm.variant || null,
       initiative: f.fm.initiative || null,
       awaiting: f.awaiting,
@@ -199,29 +209,37 @@ export function readInitiatives(ctx) {
   return out;
 }
 
-// An agent is a policy entry named `agent:<name>`: the vault's own habit,
-// not a rule of the core.
-const kindOf = (name) => (name.startsWith("agent:") ? "agent" : "person");
-
-// People from the vault's flow policy, by the core's own reader and its own
-// limit rule, with what each holds now.
+// People from the vault's flow policy, in its order, then every assignee it
+// does not list, sorted, so that a vault with no policy still has its people
+// (dashboard-assign, contract 3). Each one's kind and short name are the
+// core's (isAgentName, AGENT_PREFIX), its limit and left date the core's
+// readers', and its load the core's wipOf, as the assign verb counts it.
 function readPeople(ctx, policy, facts, stories) {
+  const fp = ctx.flowPolicy;
   const held = ctx.flowCounts.wipByPerson(facts);
   const queued = new Map();
   for (const s of stories) if (s.column === "ToDo" && s.assignee) queued.set(s.assignee, (queued.get(s.assignee) || 0) + 1);
-  const out = [];
-  for (const [name, p] of ctx.flowPolicy.flowPeople(policy)) {
-    out.push({
+  const one = (name, p, inPolicy) => {
+    const agent = fp.isAgentName(name);
+    return {
       name,
-      kind: kindOf(name),
-      time: p.time || null,
-      left: p.left || null,
-      limit: ctx.flowPolicy.wipLimitOf(policy, name),
+      kind: agent ? "agent" : "person",
+      short: agent ? name.slice(fp.AGENT_PREFIX.length) : name,
+      inPolicy,
+      time: (inPolicy && p.time) || null,
+      left: inPolicy ? fp.leftDateOf(policy, name) : null,
+      limit: inPolicy ? fp.wipLimitOf(policy, name) : null,
       held: held.get(name)?.held.length || 0,
       awaiting: held.get(name)?.awaiting.length || 0,
       queued: queued.get(name) || 0,
-    });
-  }
+      load: inPolicy ? ctx.assignRules.wipOf(facts, policy, name) : null,
+    };
+  };
+  const out = [];
+  for (const [name, p] of fp.flowPeople(policy)) out.push(one(name, p, true));
+  const listed = new Set(out.map((p) => p.name));
+  const others = [...new Set(stories.map((s) => s.assignee).filter((n) => n && !listed.has(n)))].sort();
+  for (const name of others) out.push(one(name, null, false));
   return out;
 }
 

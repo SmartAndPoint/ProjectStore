@@ -274,7 +274,7 @@ each key activates.
   assignee of one story in ToDo, or clears one in the Backlog or ToDo, through
   the same `changeAssignee` with `touch: false` and the actor `assign`; an
   agent (`isAgentName` in `scripts/flow-policy.mjs`) whose load is at its limit
-  is refused (`wipOf` in `scripts/assign.mjs`). `groom` moves every ToDo story past `age_days.todo` (`agedIn` in
+  is refused (`wipOf` in `scripts/assign-rules.mjs`). `groom` moves every ToDo story past `age_days.todo` (`agedIn` in
   `scripts/flow-counts.mjs`, the set doctor calls `todo-aged`) back to
   `planned` through `changeStatus`, with the actor `groom`, and then stamps
   `flow.groomed_at` through `writeVaultConfig`. A `flow` block that holds only
