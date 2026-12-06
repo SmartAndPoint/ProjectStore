@@ -1018,7 +1018,8 @@ test("dashboard page: write.js offers no move that write.verbs does not list", (
   assert.equal(ui.dropColumn(new FakeEl("div"), columnOf("Backlog")).dataset.dropTo, "planned");
   assert.ok(!ui.dropColumn(new FakeEl("div"), columnOf("In Progress")).dataset.dropTo, "no drop on a gate column");
   assert.equal(ui.storyButtons(STORIES[0]).buttons.length, 1);
-  assert.deepEqual(plain(ui.storyCommands(STORIES[1]).map((c) => c.label)), ["Back to Backlog…"]);
+  // [dashboard-priority#3] An open story's palette also sets its priority.
+  assert.deepEqual(plain(ui.storyCommands(STORIES[1]).map((c) => c.label)), ["Back to Backlog…", "Set priority…"]);
 });
 
 // [dashboard-writes#6] The preview runs first and shows
@@ -1480,7 +1481,7 @@ test("dashboard page: a card dropped on the ToDo column opens that move's dialog
   assert.ok(!col.classes.has("drop-ok") && !col.classes.has("drop-over"), "the highlight is gone after the drop");
 });
 
-test("dashboard page: on a board with lanes by priority a ToDo cell of another lane takes no drop and says why, and the reason goes when the drag ends", () => {
+test("dashboard page: on a board with lanes by epic a ToDo cell of another lane takes no drop and says why, and the reason goes when the drag ends", () => {
   const { ui, root, els } = loadWriteUi(writable());
   const cellOf = (inLane, why) => {
     const el = new FakeEl("div", { class: "col" }, [new FakeEl("div", { class: "col-why" })]);
@@ -1488,13 +1489,13 @@ test("dashboard page: on a board with lanes by priority a ToDo cell of another l
     return ui.dropColumn(el, columnOf("ToDo"), inLane);
   };
   const mine = cellOf(() => true, "");
-  const theirs = cellOf(() => false, "A drag does not change a story's priority.");
+  const theirs = cellOf(() => false, "A story stays in its epic. A drag does not move it to another.");
   const card = ui.dragCard(new FakeEl("div", { class: "card" }), STORIES[0]);
   root.append(mine, theirs, card);
   card.fire("dragstart", { dataTransfer: { setData() {} } });
   assert.ok(mine.classes.has("drop-ok"), "the story's own lane takes it");
   assert.ok(!theirs.classes.has("drop-ok") && theirs.classes.has("drop-no"));
-  assert.match(theirs.querySelector(".col-why").text, /priority/);
+  assert.match(theirs.querySelector(".col-why").text, /stays in its epic/);
   let stopped = false;
   theirs.fire("drop", { preventDefault: () => (stopped = true) });
   assert.ok(!stopped && els["#modal"].hidden, "another lane ignores the drop");
@@ -1557,7 +1558,7 @@ test("dashboard page: Hand over is offered on a story someone holds whose column
   assert.equal(buttons[0].getAttribute("data-focus"), "handover");
   assert.deepEqual(
     plain(ui.storyCommands(HELD)).map((c) => c.label),
-    ["Hand over…"],
+    ["Hand over…", "Set priority…"],
   );
   const moveOnly = loadWithHeld(writable(JSON.parse(JSON.stringify(WRITE_VERBS)).filter((v) => v.verb === "move"))).ui;
   assert.equal(moveOnly.canHandOver(HELD), false);
@@ -2138,6 +2139,7 @@ function loadEditor(
             : kind === "story" && !f.epic.trim()
               ? "Pick the epic."
               : null,
+      newPriority: () => null,
       newFields: (kind, f, text, list) => ({
         kind,
         title: f.title.trim(),

@@ -249,25 +249,28 @@ const writeUi = (() => {
     return el;
   }
   // A story's card: draggable when the story has a move to offer, or, in a cell of a lane by
-  // assignee, when the page offers it Assign…, Clear assignee… or Hand over… (dashboard-assign, contract 10).
+  // assignee, when the page offers it Assign…, Clear assignee… or Hand over… (dashboard-assign,
+  // contract 10), or, in a lane by priority, a change of priority (dashboard-priority, contract 6).
   function dragCard(el, s, cell = null) {
     const moves = movesOf(s);
     const holder = !!cell && cell.dim === "assignee" && (canAssign(s) || canClear(s) || canHandOver(s));
-    if (!moves.length && !holder) return el;
-    const where = [moves.length ? `to ${moves.map((m) => WORD[m.to] || m.to).join(" or ")}` : null, holder ? "to another person's lane" : null].filter(Boolean).join(", or ");
+    const prio = !!cell && cell.dim === "priority" && canPriority("story", s);
+    if (!moves.length && !holder && !prio) return el;
+    const where = [moves.length ? `to ${moves.map((m) => WORD[m.to] || m.to).join(" or ")}` : null, holder ? "to another person's lane" : null, prio ? "to another priority's lane" : null].filter(Boolean).join(", or ");
     return grab(el, { kind: "story", ref: s.ref, to: moves.map((m) => m.to) }, s.ref, `Drag ${where}, or open it for the buttons`);
   }
   // A column of the board: a drop target when it is the Backlog or the ToDo
   // column alone and `move` may go there. On a board with lanes, `inLane(ref)`
   // says whether the story is this lane's: a move changes the column only. In a
   // cell of a lane by assignee (`cell`), a story of another lane is a matter of
-  // who holds it: laneDrop says what the drop opens, or why the cell takes none.
+  // who holds it, and in a lane by priority of its priority: laneDrop says what the
+  // drop does, or why the cell takes none.
   function dropColumn(el, c, inLane = null, cell = null) {
     const names = (c.shows || []).filter((n) => COLUMN_TO[n]);
     const to = names.length === 1 && c.shows.length === 1 ? COLUMN_TO[names[0]] : null;
     const f = moveFields();
     const moves = !!to && !!f && valuesOf(f.to).some((v) => v.value === to);
-    const lanes = !!cell && cell.dim === "assignee" && !!w()?.can;
+    const lanes = !!cell && (cell.dim === "assignee" || cell.dim === "priority") && !!w()?.can;
     if (!moves && !lanes) return el;
     if (moves) el.dataset.dropTo = to;
     const target = (d) => {
@@ -314,15 +317,29 @@ const writeUi = (() => {
     ]);
     return dlg;
   }
-  // An epic's card: dragged to another initiative's lane, while the page can set it.
-  function dragEpic(el, e) {
+  // An epic's card: dragged to another initiative's lane, while the page can set it, or, in a
+  // lane by priority, to another priority's lane (dashboard-priority, contract 7).
+  function dragEpic(el, e, cell = null) {
+    if (e && cell && cell.dim === "priority") {
+      if (!canPriority("epic", e)) return el;
+      return grab(el, { kind: "epic", id: e.id }, e.id, "Drag it to another priority's lane in its column, or open it for the buttons");
+    }
     if (!e || !entryOf(ITEM_ROWS.link)) return el;
-    return grab(el, { kind: "epic", id: e.id }, e.id, "With lanes by initiative, drag it to another initiative's lane, or open it for the buttons");
+    return grab(el, { kind: "epic", id: e.id }, e.id, "With lanes by initiative or by priority, drag it to another lane of its column, or open it for the buttons");
   }
   // A cell of the epics' board with lanes by initiative: an epic dropped there goes
-  // under that lane's initiative, or under none. `stands(e)` says whether the epic is
-  // in this cell's column: a drag never moves an epic to another column.
+  // under that lane's initiative, or under none; with lanes by priority, it takes the
+  // lane's priority at once. `stands(e)` says whether the epic is in this cell's
+  // column: a drag never moves an epic to another column.
   function dropEpic(el, cell, stands) {
+    if (cell && cell.dim === "priority" && w()?.can) {
+      const key = cell.key || "";
+      const fits = () => {
+        const e = dragging && dragging.kind === "epic" ? epicOf(dragging.id) : null;
+        return !!e && e.priority !== key && stands(e) && canPriority("epic", e);
+      };
+      return dropTarget(el, fits, (d) => setPriority("epic", d.id, key));
+    }
     if (!cell || cell.dim !== "initiative" || !entryOf(ITEM_ROWS.link)) return el;
     const to = cell.key || "";
     if (!to && !entryOf(ITEM_ROWS.unlink)) return el;
@@ -1116,11 +1133,127 @@ const writeUi = (() => {
     return toast("info", assignWhy(s));
   }
 
+  // ── A story's or an epic's priority (the spec dashboard-priority) ──
+  const OPEN_COLUMNS = ["Backlog", "ToDo", "In Progress", "Review"];
+  const EPIC_CLOSED = ["done", "closed", "superseded", "deferred", "parked"];
+  // The priorities the row offers, [{ value, label }]; none while the page cannot set one (contract 2).
+  function priorityValues() {
+    const f = entryOf("priority")?.fields;
+    return f && f.story && f.epic && f.priority && f.priority.kind === "choice" ? valuesOf(f.priority) : [];
+  }
+  // Whether the page offers the change on an item: an open story, an epic neither done nor set aside (contract 2).
+  function canPriority(kind, it) {
+    if (!it || !priorityValues().length) return false;
+    if (kind === "story") return OPEN_COLUMNS.includes(it.column);
+    if (kind === "epic") return !EPIC_CLOSED.includes(it.status);
+    return false;
+  }
+  const itemRef = (kind, it) => (kind === "story" ? it.ref : it.id);
+  const itemNow = (kind, ref) => (kind === "story" ? story(ref) : epicOf(ref));
+  // A priority runs from the choice to the read of the state after it; no other choice starts meanwhile.
+  let prioritizing = false;
+  // A choice is the action, at once: no dialog, no plan, no click (contract 4).
+  async function setPriority(kind, ref, p) {
+    const it = itemNow(kind, ref);
+    if (!it || !canPriority(kind, it)) return say("error", "The page cannot set this priority now.");
+    // A choice while a write runs sends nothing; the select shows the state's priority again.
+    if (prioritizing || busy || ranking) return (render(), say("warn", prioritizing ? "The last change is still being saved. Try again in a moment." : busyWords()));
+    if (it.priority === p) return say("ok", `“${it.title}” is already ${p}: nothing changed.`);
+    prioritizing = true;
+    try {
+      const before = w()?.batch?.commits || 0;
+      const a = await running("action", () => post("/api/action", { verb: "priority", fields: { [kind]: ref, priority: p } }));
+      if (!a.ok) {
+        say("error", `The priority of “${it.title}” was not changed.`, fullError(a));
+        return await after();
+      }
+      const wrote = (w()?.batch?.commits || 0) > before;
+      say("ok", [wrote ? `Priority of “${it.title}” set to ${p}.` : `“${it.title}” already had priority ${p}: nothing was written.`, viewsNote(a)].filter(Boolean).join(" "));
+      await after();
+    } finally {
+      prioritizing = false;
+      settled();
+      paint();
+    }
+  }
+  // The Priority row of the item's panel: a select where the change is offered, else null (contract 3).
+  function prioritySelect(kind, it) {
+    if (!canPriority(kind, it)) return null;
+    const vals = priorityValues();
+    const list = vals.some((v) => v.value === it.priority) ? vals : [{ value: it.priority, label: it.priority }, ...vals];
+    return h(
+      "select",
+      {
+        class: "prio-pick",
+        "data-focus": `priority-${kind}`,
+        "aria-label": `The ${kind}'s priority`,
+        disabled: !!busy,
+        onchange: (e) => setPriority(kind, itemRef(kind, it), e.target.value),
+        // A typed letter would pick the next value that starts with it (every label starts with p):
+        // the select takes none, and P opens the palette's level as anywhere else (contract 5).
+        onkeydown: (e) => {
+          if (!/^\p{L}$/u.test(e.key) || e.metaKey || e.ctrlKey || e.altKey) return;
+          e.preventDefault();
+          if (e.key.toLowerCase() === "p") priorityKey({ kind, it });
+        },
+      },
+      list.map((v) => h("option", { value: v.value, selected: v.value === it.priority }, v.label)),
+    );
+  }
+  // The palette's level: the four priorities, the item's own marked (contract 3).
+  const priorityLevel = (kind, it) => priorityValues().map((v) => ({ label: v.label, run: () => setPriority(kind, itemRef(kind, it), v.value), mark: v.value === it.priority }));
+  const priorityCommands = (kind, it) =>
+    canPriority(kind, it) ? [{ label: "Set priority…", run: null, kw: "priority p0 p1 p2 p3 urgent important write", children: () => priorityLevel(kind, it) }] : [];
+  // Why the page offers no change of priority on the current item (contract 5).
+  function priorityWhy(kind, it) {
+    if (!it) return "Select or open a story or an epic first: J and K move the selection.";
+    if (kind === "initiative") return "An initiative's priority is changed in its fields: Edit fields… in its panel.";
+    if (kind !== "story" && kind !== "epic") return "Only a story or an epic has a priority to set here.";
+    if (!w()?.can) return "The page cannot write now: nothing changes from it.";
+    if (!priorityValues().length) return "This page offers no change of priority.";
+    if (kind === "epic") return it.status === "done" || it.status === "closed" ? "A done epic keeps its priority." : "An epic set aside keeps its priority.";
+    return it.column === "Done" ? "A done story keeps its priority." : "A story set aside keeps its priority.";
+  }
+  // The key P (contract 5): the palette at the priority level, else one line why.
+  function priorityKey(c) {
+    const kind = c?.kind;
+    const it = c?.it || null;
+    if (it && canPriority(kind, it)) return openPalette({ title: `Priority: ${String(it.title).slice(0, 40)}`, items: priorityLevel(kind, it) });
+    return toast("info", priorityWhy(kind, it));
+  }
+  // On the board of stories with lanes by priority, what a drop of story `s` in this lane's
+  // cell of column `c` does, { open } or { why }; null in its own lane (contract 6).
+  function priorityDrop(s, c, cell) {
+    const key = cell.key || "";
+    if (s.priority === key) return null;
+    if (!(c.shows || []).includes(s.column)) return { why: "One change at a time: move the story within its own lane, or give it another priority within its column." };
+    if (!canPriority("story", s)) return { why: priorityWhy("story", s) };
+    return { open: () => setPriority("story", s.ref, key) };
+  }
+  // On the board of epics with lanes by priority: the line a cell gives during the drag of epic
+  // `e`, "" when it takes it or is its own lane (contract 7). The column was checked before.
+  const epicPriorityWhy = (e, cell) => (!e || e.priority === (cell.key || "") || canPriority("epic", e) ? "" : priorityWhy("epic", e));
+  // New's Priority row (contract 8): a select that starts at the template's priority, where
+  // the kind's create row takes one; `f.priority` holds a choice that differs from the template's.
+  function newPriority(kind, f, start, made, changed) {
+    const fd = createEntry(kind)?.fields?.priority;
+    if (!fd || fd.kind !== "choice" || kind === "initiative") return null;
+    const vals = valuesOf(fd);
+    const now = f.priority || start;
+    const list = vals.some((v) => v.value === start) ? vals : [{ value: start, label: start }, ...vals];
+    return h(
+      "select",
+      { class: "new-in prio-pick", "data-focus": "new-priority", "aria-label": `The new ${kind}'s priority`, disabled: made, onchange: (e) => ((f.priority = e.target.value === start ? undefined : e.target.value), changed()) },
+      list.map((v) => h("option", { value: v.value, selected: v.value === now }, v.label)),
+    );
+  }
+
   // ── the person lanes (contract 10) and the cells that take no card (contract 12) ──
   // On the board of stories with lanes by assignee, what a drop of story `s` in this lane's cell
   // of column `c` opens, { open }, or why it takes no card, { why }; null when the cell is the
   // story's own lane, or the board has no lanes by assignee: a move within the lane, as before.
   function laneDrop(s, c, cell) {
+    if (s && cell && cell.dim === "priority") return priorityDrop(s, c, cell);
     if (!s || !cell || cell.dim !== "assignee") return null;
     const key = cell.key || "";
     if ((s.assignee || "") === key) return null;
@@ -1233,7 +1366,7 @@ const writeUi = (() => {
     if (!acts.length) return null;
     return h("div", { class: "row write-acts" }, acts.map((a) => h("button", { class: "btn", type: "button", "data-focus": a.focus, disabled: !!busy, onclick: a.run }, a.label)));
   }
-  const itemCommands = (kind, id) => itemActions(kind, id).map(({ label, run, kw }) => ({ label, run, kw }));
+  const itemCommands = (kind, id) => [...itemActions(kind, id).map(({ label, run, kw }) => ({ label, run, kw })), ...(kind === "epic" ? priorityCommands("epic", epicOf(id)) : [])];
 
   // ── New: an initiative, an epic or a story (the specs dashboard-create and dashboard-new) ──
   const CREATES = { initiative: "create-initiative", epic: "create-epic", story: "create-story" };
@@ -1285,6 +1418,8 @@ const writeUi = (() => {
       if (f.initiative) out.initiative = f.initiative;
     }
     if (kind === "story") out.epic = String(f.epic || "").trim();
+    // A priority chosen in New's panel, when it differs from the template's (dashboard-priority, contract 8).
+    if ((kind === "epic" || kind === "story") && f.priority) out.priority = f.priority;
     if (files.length) out.files = files;
     return out;
   }
@@ -1649,6 +1784,7 @@ const writeUi = (() => {
   function storyCommands(s) {
     const out = movesOf(s).map((m) => ({ label: `${m.label}…`, run: () => openMove(s.ref, m.to), kw: "move status todo backlog planned write" }));
     for (const a of holderActs(s)) out.push({ label: a.label, run: a.run, kw: a.kw });
+    out.push(...priorityCommands("story", s));
     return out;
   }
   function rootCommands() {
@@ -1669,5 +1805,5 @@ const writeUi = (() => {
 
   // The editor's save (dashboard-editor, contract 9): the core's edit verb as edit-doc, through the one POST.
   const saveDoc = (fields) => post("/api/action", { verb: "edit-doc", fields });
-  return { post, saveDoc, viewsNote, movesOf, canHandOver, canAssign, canClear, namesFor, assignNames, loadLine, assignPlan, openAssign, openClear, assignWhy, assignKey, laneDrop, laneWhy, dragCard, dropColumn, dragInitiative, dropInitiative, dragEpic, dropEpic, openMove, openHandover, openVerb, openCreate, openDecide, openFields, openLink, openUnlink, itemButtons, itemCommands, newOnRow, itemCreateCommands, createEntry, createRefusal, newHint, newFields, saveNew, finishNew, newLevel, newButton, canRank, dragTreeRow, rankKey, openRank, confirmSend, confirmDiscard, refresh, paint, footLine, storyButtons, storyCommands, rootCommands, boot, sendWords, carryWords, ROUTES };
+  return { post, saveDoc, viewsNote, movesOf, canHandOver, canAssign, canClear, namesFor, assignNames, loadLine, assignPlan, openAssign, openClear, assignWhy, assignKey, laneDrop, laneWhy, canPriority, setPriority, prioritySelect, priorityCommands, priorityWhy, priorityKey, epicPriorityWhy, newPriority, dragCard, dropColumn, dragInitiative, dropInitiative, dragEpic, dropEpic, openMove, openHandover, openVerb, openCreate, openDecide, openFields, openLink, openUnlink, itemButtons, itemCommands, newOnRow, itemCreateCommands, createEntry, createRefusal, newHint, newFields, saveNew, finishNew, newLevel, newButton, canRank, dragTreeRow, rankKey, openRank, confirmSend, confirmDiscard, refresh, paint, footLine, storyButtons, storyCommands, rootCommands, boot, sendWords, carryWords, ROUTES };
 })();

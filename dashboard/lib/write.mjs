@@ -115,6 +115,14 @@ const freezeDeep = (v) => {
   if (v && typeof v === "object") for (const x of Object.values(v)) freezeDeep(x);
   return Object.freeze(v);
 };
+// The four priorities the page offers, in the page's words (the spec
+// dashboard-priority, contract 1).
+const PRIORITIES = [
+  { value: "p0", label: "p0: drop everything" },
+  { value: "p1", label: "p1: high" },
+  { value: "p2", label: "p2: normal" },
+  { value: "p3", label: "p3: low" },
+];
 export const WRITE_VERBS = freezeDeep([
   {
     verb: "move",
@@ -164,6 +172,19 @@ export const WRITE_VERBS = freezeDeep([
       story: { kind: "story", form: "<EPIC>/<id>", label: "Story" },
       reason: { kind: "line", max: 200, label: "Why, in one line" },
     },
+  },
+  // A story's or an epic's priority (the spec dashboard-priority, contract 1):
+  // the core's priority verb, offered by a choice that is the action at once.
+  {
+    verb: "priority",
+    label: "Set priority",
+    subject: ["set the priority of {story} to {priority}", "set the priority of {epic} to {priority}"],
+    fields: {
+      story: { kind: "story", form: "<EPIC>/<id>", label: "Story", optional: true },
+      epic: { kind: "epic", form: "<EPIC-ID>", label: "Epic", optional: true },
+      priority: { kind: "choice", label: "Priority", values: PRIORITIES },
+    },
+    one_of: [["story", "epic"]],
   },
   // A reorder of the backlog tree (the spec dashboard-rank, contract 10): the
   // page offers it by a drop or a key, never by a button, and it takes no
@@ -221,6 +242,7 @@ export const WRITE_VERBS = freezeDeep([
       epic: { kind: "epic", form: "<EPIC-ID>", label: "Epic ID" },
       title: { kind: "line", max: 200, label: "Title" },
       initiative: { kind: "initiative", label: "Initiative", optional: true },
+      priority: { kind: "choice", label: "Priority", values: PRIORITIES, optional: true },
       text: { kind: "text", max: 500000, label: "Text", optional: true },
       files: { kind: "files", optional: true, label: "Pictures" },
     },
@@ -232,6 +254,7 @@ export const WRITE_VERBS = freezeDeep([
     fields: {
       epic: { kind: "epic", form: "<EPIC-ID>", label: "Epic" },
       title: { kind: "line", max: 200, label: "Title" },
+      priority: { kind: "choice", label: "Priority", values: PRIORITIES, optional: true },
       text: { kind: "text", max: 500000, label: "Text", optional: true },
       files: { kind: "files", optional: true, label: "Pictures" },
     },
@@ -301,11 +324,12 @@ export const VERB_ARGV = freezeDeep({
   assign: { positionals: ["story", "to"], options: ["reason"] },
   // `true` is a flag with no value: `--clear`, and the story the one positional.
   "assign-clear": { cli: "assign", positionals: ["story"], options: ["reason"], set: { clear: true } },
+  priority: { word: ["story", "epic"], positionals: ["priority"], options: [] },
   rank: { word: ["story", "epic"], positionals: [], options: ["before", "after"] },
   "edit-doc": { cli: "edit", positionals: ["path"], options: ["base"], file: "text", attach: "files" },
   "create-initiative": { cli: "create", lead: "initiative", positionals: ["title"], options: [], file: "text", attach: "files" },
-  "create-epic": { cli: "create", lead: "epic", positionals: ["epic", "title"], options: ["initiative"], file: "text", attach: "files" },
-  "create-story": { cli: "create", lead: "story", positionals: ["epic", "title"], options: [], file: "text", attach: "files" },
+  "create-epic": { cli: "create", lead: "epic", positionals: ["epic", "title"], options: ["initiative", "priority"], file: "text", attach: "files" },
+  "create-story": { cli: "create", lead: "story", positionals: ["epic", "title"], options: ["priority"], file: "text", attach: "files" },
   "initiative-decide": { cli: "initiative", positionals: ["initiative", "decision"], options: ["reason"] },
   "initiative-fields": { cli: "initiative", positionals: ["initiative"], options: ["title", "owner", "priority"] },
   "epic-initiative": { cli: "epic", positionals: ["epic"], options: ["initiative"] },

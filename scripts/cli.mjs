@@ -735,7 +735,7 @@ async function runAssignVerb(ctx) {
 function initiativeVerb(name) {
   return async (ctx) => {
     const mod = await import("./initiative-verbs.mjs");
-    const runVerb = name === "epic" ? mod.runEpic : mod.runInitiative;
+    const runVerb = name === "epic" ? mod.runEpic : name === "priority" ? mod.runPriority : mod.runInitiative;
     const { row, values, project, env, stdin, stdout, stderr, ask } = ctx;
     const r = await runVerb({
       ...ctx,
@@ -1091,6 +1091,7 @@ export const HANDLERS = Object.freeze({
   move: runMoveVerb,
   initiative: initiativeVerb("initiative"),
   epic: initiativeVerb("epic"),
+  priority: initiativeVerb("priority"),
   create: itemVerb("create"),
   reviewed: itemVerb("reviewed"),
   edit: itemVerb("edit"),

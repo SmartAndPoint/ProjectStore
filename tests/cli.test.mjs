@@ -2882,6 +2882,7 @@ test("cli per-verb help: Usage comes from each row's usage — 0.29.2's forms, s
     reviewed: ["reviewed <path> [options]"], // new in PS-BACKLOG (the create spec, contract 6)
     edit: ["edit <path> [options]", "edit <path> --from <file> --base <hash> [options]"], // new in PS-BACKLOG (the edit spec, contract 1)
     rank: ["rank story <EPIC-ID>/<story-id> [options]", "rank epic <EPIC-ID> [options]"], // new in PS-BACKLOG (the rank spec, contract 3)
+    priority: ["priority story <EPIC-ID>/<story-id> <p> [options]", "priority epic <EPIC-ID> <p> [options]"], // new in PS-DASHBOARD (the priority spec, contract 1)
     follow: ["follow [options]"], // new in PS-FLOW (the follow spec, contract 1)
     "close-refs": ["close-refs <story> [options]"], // new in PS-SPECTREE (the close-refs spec, contract 1)
     next: ["next [options]"], // new in PS-FLOW (the next verb's spec, contract 1)
