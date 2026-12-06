@@ -12,11 +12,11 @@ npx projectstore dashboard
 A local page over a project's vault: the backlog tree (initiative, epic, story), the board and
 the list, My work, the initiatives, Reports (the flow, and the board against the code), an item's
 document with what is related to it, and a command palette. It can also move a story between the backlog and ToDo, name who holds a story in ToDo
-(Assign, or the key A), clear its holder, hand a held story outside ToDo to another person, reorder the backlog tree by a drag or Alt+↑ and Alt+↓ (a reorder that writes
+(Assign, or the key A), clear its holder, hand a held story outside ToDo to another person, set an open story's or an epic's priority (its panel's select, the key P, or a drag to another priority's lane, each committed at once), reorder the backlog tree by a drag or Alt+↑ and Alt+↓ (a reorder that writes
 one file is committed on its drop or key; one that also gives other rows a place asks first),
 save an item's text from its editor, make a new initiative, epic or story with + New, in
 the same panel and with the same Save as an edit, decide an initiative or edit its fields, and set an epic's initiative. A drag on the boards opens the same dialog as the button: a story to ToDo or back, an initiative to Accepted or Set aside, an epic to another initiative's lane, a story to another person's lane (Assign, Clear assignee or Hand over); a column that does not take the card says why. The core's own `move`,
-`handover`, `assign`, `rank`, `edit`, `create`, `initiative` and `epic` run in
+`handover`, `assign`, `priority`, `rank`, `edit`, `create`, `initiative` and `epic` run in
 the page's **own clone of the vault**, and the page commits the change there, on the person's own
 branch. **Send** (the button reads "Publish for review") pushes that branch and opens one pull request for it (with no `gh` to ask, it
 pushes and opens none); **Discard** closes that pull request and ends the batch (with no `gh` to

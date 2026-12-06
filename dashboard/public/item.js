@@ -202,7 +202,7 @@ function openNew(kind, preset = {}) {
   if (!st) {
     const kept = store.get(draftKeyOf(key), null);
     const was = kept && kept.inputs && typeof kept.inputs === "object" ? kept.inputs : {};
-    st = { kind, preset: { ...preset }, key, fields: { title: str(was.title), id: str(was.id), epic: preset.epic || str(was.epic), initiative: preset.initiative || str(was.initiative) }, tpl: null, failed: null, made: false };
+    st = { kind, preset: { ...preset }, key, fields: { title: str(was.title), id: str(was.id), epic: preset.epic || str(was.epic), initiative: preset.initiative || str(was.initiative), ...(/^p[0-3]$/.test(str(was.priority)) ? { priority: was.priority } : {}) }, tpl: null, failed: null, made: false };
     NEW.set(key, st);
   }
   ui.drawer = { kind: "new", id: key, st, item: null, tab: "doc" };
@@ -256,7 +256,8 @@ function sideNew(d) {
     rows.push(["Initiative", preset.initiative ? S.initiatives.find((i) => i.id === preset.initiative)?.title || preset.initiative : h("select", { class: "new-in", "data-focus": "new-initiative", "aria-label": "The initiative the epic belongs to", disabled: st.made, onchange: (e) => ((f.initiative = e.target.value), changed()) }, h("option", { value: "" }, "none"), S.initiatives.filter((i) => i.stage !== "rejected" && i.stage !== "deferred").map((i) => h("option", { value: i.id, selected: f.initiative === i.id }, i.title)))]);
   const tf = st.tpl?.fields || {};
   if (tf.status) rows.push(["Status", tf.status]);
-  if (tf.priority) rows.push(["Priority", chipP(tf.priority)]);
+  // write.js: a select for an epic and a story, where the create row takes a priority (dashboard-priority, contract 8).
+  if (tf.priority) rows.push(["Priority", writeUi.newPriority(kind, f, tf.priority, st.made, changed) || chipP(tf.priority)]);
   if (tf.assignee) rows.push(["Assignee", who(tf.assignee)]);
   if (tf.owner) rows.push(["Owner", who(tf.owner)]);
   return {
@@ -596,7 +597,7 @@ function makeEditor(item) {
   };
   const trim = (t) => String(t || "").replace(/\s+$/, "");
   // A new item's inputs count as unsaved too; once Save made it, nothing of the new state is.
-  const typedIn = () => !!fresh && (!!fresh.fields.title.trim() || !!fresh.fields.id.trim() || (!fresh.preset.epic && !!fresh.fields.epic.trim()) || (!fresh.preset.initiative && !!fresh.fields.initiative));
+  const typedIn = () => !!fresh && (!!fresh.fields.title.trim() || !!fresh.fields.id.trim() || (!fresh.preset.epic && !!fresh.fields.epic.trim()) || (!fresh.preset.initiative && !!fresh.fields.initiative) || !!fresh.fields.priority);
   const dirty = () => (fresh?.made ? false : trim(ed.text()) !== trim(saved) || typedIn());
   // The path from this document to another, as a link in the text writes it.
   const here = rel.split("/").slice(0, -1);
@@ -1047,7 +1048,7 @@ function sideStory(d) {
       kv(
         ["Status", [pill(s), s.ageDays !== null && s.column !== "Done" ? h("span", { class: "faint", title: "Days in this status" }, `  ${s.ageDays} ${s.ageDays === 1 ? "day" : "days"}`) : null]],
         ["Epic", h("button", { class: "link", onclick: () => openDrawer("epic", s.epic) }, s.epic)],
-        ["Priority", chipP(s.priority)],
+        ["Priority", writeUi.prioritySelect("story", s) || chipP(s.priority)], // write.js: a select where the page sets it
         ["Assignee", who(s.assignee)],
         ["Subtasks", s.subtasks.length ? `${done} of ${s.subtasks.length} done` : "—"],
         ["Ready for ToDo", h("span", { style: s.ready.ok ? "color:var(--ok)" : "color:var(--warn)", title: "A story is ready for ToDo when it has a Description and at least one acceptance criterion." }, s.ready.ok ? "yes, it has a description and acceptance criteria" : `not yet: it needs ${s.ready.missing.join(" and ")}`)],
@@ -1071,7 +1072,7 @@ function sideEpic(d) {
       kv(
         ["Status", epicPill(e)],
         ["Initiative", ini ? h("button", { class: "link", onclick: () => openDrawer("initiative", ini.id) }, ini.title) : e.initiative || "none"],
-        ["Priority", chipP(e.priority)],
+        ["Priority", writeUi.prioritySelect("epic", e) || chipP(e.priority)], // write.js: a select where the page sets it
         ["Progress", progress(e.counts)],
       ),
       writeUi.itemButtons("epic", e.id), // write.js: its initiative

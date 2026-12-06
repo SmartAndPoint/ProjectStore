@@ -110,7 +110,11 @@ function prepare(ctx, raw, nowMs, { body = false } = {}) {
   const initiativeOf = new Map(epics.map((e) => [e.id, e.initiative]));
   const inInitiative = (epic) => !q.initiative || (q.initiative === "none" ? !initiativeOf.get(epic) : initiativeOf.get(epic) === q.initiative);
   const { facts: all, unread } = readFacts(ctx);
-  const priorityOf = (f) => (/^p[0-3]$/.test(f.fm?.priority || "") ? f.fm.priority : "p2");
+  // As the page reads it: trimmed and lowercased, p0 to p3, else p2 (the ADR on the priority verb, decision 4).
+  const priorityOf = (f) => {
+    const p = String(f.fm?.priority ?? "").trim().toLowerCase();
+    return /^p[0-3]$/.test(p) ? p : "p2";
+  };
   const facts = all.filter((f) => (!q.epic || f.epic === q.epic) && inInitiative(f.epic) && (!q.assignee || f.assignee === q.assignee) && (!q.priority || priorityOf(f) === q.priority));
   const win = fc.windowOf(asOf, weeks.value);
   const filtered = Object.keys(q).some((k) => k !== "asof" && k !== "weeks");

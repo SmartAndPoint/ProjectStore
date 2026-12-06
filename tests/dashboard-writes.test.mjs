@@ -1318,7 +1318,7 @@ test("dashboard writes: while write.can is true, a body that is no JSON object o
     const bodies = [
       [
         JSON.stringify({ verb: "groom" }),
-        /not a verb the page may run \(write\.verbs: move, handover, assign, assign-clear, rank, edit-doc, create-initiative, create-epic, create-story, initiative-decide, initiative-fields, epic-initiative, epic-unlink\)/,
+        /not a verb the page may run \(write\.verbs: move, handover, assign, assign-clear, priority, rank, edit-doc, create-initiative, create-epic, create-story, initiative-decide, initiative-fields, epic-initiative, epic-unlink\)/,
       ],
       [JSON.stringify({}), /not a verb the page may run/],
       [
@@ -1661,6 +1661,7 @@ test("dashboard writes: write.verbs holds only verbs the core has, each a writin
       "handover",
       "assign",
       "assign-clear",
+      "priority",
       "rank",
       "edit-doc",
       "create-initiative",
@@ -1671,7 +1672,7 @@ test("dashboard writes: write.verbs holds only verbs the core has, each a writin
       "epic-initiative",
       "epic-unlink",
     ],
-    "the page offers move, handover, the assign rows, rank, the editor's save, New's three creates, and the initiative and epic rows",
+    "the page offers move, handover, the assign rows, priority, rank, the editor's save, New's three creates, and the initiative and epic rows",
   );
   for (const entry of WRITE_VERBS) {
     // [dashboard-editor#9] edit-doc is the core's edit verb; its text reaches it as --from <file>.
@@ -2109,6 +2110,10 @@ test("dashboard writes: with every manifest's session id and project variable an
     });
     assert.equal(a.status, 200, JSON.stringify(a.body));
     assert.equal(a.body.write.batch.commits, 3, "the assign is the batch's third commit");
+    // [dashboard-priority#1] priority, under the same variables.
+    const p = await writer.action({ verb: "priority", fields: { story: "PS-X/story-a", priority: "p0" } });
+    assert.equal(p.status, 200, JSON.stringify(p.body));
+    assert.equal(p.body.write.batch.commits, 4, "the priority is the batch's fourth commit");
     assert.equal(treeHash(w.repo), bound, "the bound checkout is byte-identical");
     for (const dir of [w.project, writer.paths.binding]) {
       const sessions = stateDir(dir);

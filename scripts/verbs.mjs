@@ -573,6 +573,22 @@ export const VERBS = Object.freeze([
       JSON_OPT,
     ],
   }),
+  // A story's or an epic's priority (the spec priority, contracts 1
+  // to 6): bare, the plan; --write writes the priority line and the header's
+  // Priority row, asking at a terminal, moves no date, and refreshes the views.
+  Object.freeze({
+    verb: "priority",
+    summary: "Set a story's or an epic's priority.",
+    usage: Object.freeze(["story <EPIC-ID>/<story-id> <p>", "epic <EPIC-ID> <p>"]),
+    module: "./initiative-verbs.mjs",
+    wraps: "new",
+    how: "import",
+    output: "envelope",
+    writes: true,
+    requiresBinding: true,
+    mcp: Object.freeze([]),
+    options: [opt("write", false, "write it (asks at a terminal; without one, --write is the confirmation)"), JSON_OPT],
+  }),
   // A story's or an epic's place among its siblings (the rank spec, contracts
   // 3 to 8): bare, the plan; --write writes only the `rank:` lines, asking at a
   // terminal. No date moves and no derived view is refreshed.
@@ -1102,6 +1118,8 @@ const NOTES = {
   initiative:
     "With a decision (accepted, rejected or deferred) it sets the status and adds a dated line to Outcome; without one it edits the fields you name. To create an initiative, use create initiative.",
   epic: "It sets the epic's initiative: field and its Initiative row. To create an epic, use create epic.",
+  priority:
+    "It writes the priority: line and the Priority row of the item's table, and moves no date. An initiative's priority is set by initiative --priority.",
   rank: "It orders the open stories of one epic, or the epics of one initiative, apart from priority. It writes only a rank: line in each file whose value changes, and moves no date.",
   create:
     "What it writes is marked not reviewed (written_by_verb) until a review clears the mark; the story gates run the critic on a marked file. A file that exists is never overwritten.",

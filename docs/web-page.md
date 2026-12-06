@@ -53,12 +53,16 @@ On a large vault kept in iCloud, the first read can be slow while iCloud downloa
 - A preview or an action names a verb of the server's table (`WRITE_VERBS` in `lib/write.mjs`:
   `move`, with `story`, `to` as `todo` or `planned`, and `reason`; `handover`, with `story`, `from`
   as the story's assignee, `to` and `reason`; `assign`, with `story`, `to` and `reason`, and
-  `assign-clear`, with `story` and `reason`, run as the core's `assign` with `--clear`; `rank`, with one of `story` and `epic` and one of
+  `assign-clear`, with `story` and `reason`, run as the core's `assign` with `--clear`; `priority`, with one
+  of `story` and `epic` and `priority` (`p0` to `p3`), offered by the panel's select, the key P and a
+  drop on a priority lane, sent at once with no preview, as the spec "The page's
+  priority…" (alias `dashboard-priority`) says; `rank`, with one of `story` and `epic` and one of
   `before` and `after`, offered by a drop or a key, never a button; `edit-doc`, the editor's Save,
   with `path`, `text` and `base`, and `files`, the pictures and PDFs pasted into the text, each
   `{ name, data }`, run as the core's `edit` with one `--attach` per file; and
   `create-initiative`, `create-epic` and `create-story`, the Save of a new item's panel, with
-  `title`, an epic's `epic` and optional `initiative`, a story's `epic`, and optional `text` and
+  `title`, an epic's `epic` and optional `initiative`, a story's `epic`, an epic's or a story's
+  optional `priority`, and optional `text` and
   `files` (pictures only with a text), each run as the core's `create` with its kind's word first
   and, with a text, `--from` and one `--attach` per file, as the specs "The page's New…" (alias
   `dashboard-create`) and "The page's New in the item panel…" (alias `dashboard-new`) say;
@@ -112,7 +116,7 @@ On a large vault kept in iCloud, the first read can be slow while iCloud downloa
   `pr list`, `pr create` and `pr close` only, never `pr merge`, and `pr close` keeps the branch.
 - It writes, under `<main checkout>/.projectstore/state/dashboard/<person>/`, the clone (made in
   `clone.tmp/`, renamed to `clone/` once git ends with 0), the binding folder `project/` that
-  points the core's `move`, `handover`, `assign`, `rank`, `edit`, `create`, `initiative` and `epic` at the vault inside the clone, and the lock file
+  points the core's `move`, `handover`, `assign`, `priority`, `rank`, `edit`, `create`, `initiative` and `epic` at the vault inside the clone, and the lock file
   `projectstore-dashboard.lock`; it adds `state/` to `.projectstore/.gitignore` when that line is
   missing, and removes a `clone.tmp/` left behind and a stale `index.lock` in the clone. It
   writes no file of the vault, and changes no setting of the vault's repository.

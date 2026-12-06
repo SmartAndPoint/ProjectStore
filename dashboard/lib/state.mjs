@@ -42,6 +42,13 @@ export const MEDIA_TYPES = Object.freeze({
 // file's real path, or null.
 export const readableRoots = (ctx) => [...ctx.layout.folders.map((f) => f.path), INITIATIVES];
 const hidden = (segs) => segs.some((s) => s === "" || s === "." || s === ".." || s.startsWith("."));
+// A story's or an epic's priority as the page reads it: trimmed and lowercased, p0 to p3,
+// else p2 (the ADR "A story's or an epic's priority is written by a priority verb…", decision 4).
+const priorityOf = (v) => {
+  const p = String(v ?? "").trim().toLowerCase();
+  return /^p[0-3]$/.test(p) ? p : "p2";
+};
+
 export function readableRel(ctx, rel, { media = false } = {}) {
   if (typeof rel !== "string" || !rel) return null;
   if (rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || isAbsolute(rel) || /^[a-z]:/i.test(rel)) return null;
@@ -141,7 +148,7 @@ function readStories(ctx, now) {
       title: f.fm.title || id,
       status: f.status || "planned",
       column: f.column, // the board's column, as kanban.md shows it; null: set aside, on no column
-      priority: /^p[0-3]$/.test(f.fm.priority || "") ? f.fm.priority : "p2",
+      priority: priorityOf(f.fm.priority),
       // The order of its epic's open stories (the spec dashboard-rank, contract 1):
       // filled by readState through the core's siblingOrder.
       ranked: ctx.rank.rankOf(f.fm) !== null,
@@ -177,7 +184,7 @@ export function readEpics(ctx) {
       rel: `${epicsPath}/${id}/epic.md`,
       title: fm.title || id,
       status: String(fm.status || "planned").toLowerCase(),
-      priority: fm.priority || "p2",
+      priority: priorityOf(fm.priority),
       initiative: fm.initiative || null,
       standing: String(fm.standing) === "true",
       fm, // for the order only; readState drops it

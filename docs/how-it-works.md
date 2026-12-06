@@ -113,7 +113,7 @@ by hash (a file over 512 KiB, and anything past 64 MiB a session, keeps its
 hashes only). The tool hooks write it for `Edit`, `Write`, `MultiEdit` and
 `NotebookEdit`: PreToolUse stores the file as it is, keyed by the call's
 `tool_use_id`, and PostToolUse appends the event. The plugin's own writers add
-to it too (`move`, `handover`, `assign`, `groom`, the epic row, `configure`'s vault settings, `guide eject`),
+to it too (`move`, `handover`, `assign`, `priority`, `groom`, the epic row, `configure`'s vault settings, `guide eject`),
 and the story close brackets the clerk's copy, which no hook sees, with
 `session snapshot <story> --for <scratch>` before the spawn and
 `session record <story> --from <scratch>` after it. Derived views are not
@@ -307,6 +307,13 @@ resistance. v0.13 makes that safe instead of forbidden:
   writer, and moves no status, no stamp, no `updated` and no review mark.
   It is not a reservation: the plan gate still makes the person who starts
   the work its assignee. It has no MCP tool.
+- **`priority`** sets one story's or one epic's priority:
+  `priority story <EPIC>/<id> <p>` or `priority epic <EPIC-ID> <p>`, `<p>` being
+  `p` and digits. It writes the `priority:` line and the Priority row of the
+  file's table through the same read-again writer, and moves no date, no
+  Status log and no review mark, as `rank` does; it then refreshes the
+  derived views, since the board shows the priority. An initiative's priority
+  is `initiative <id> --priority`. It has no MCP tool.
 - **`groom`** is the weekly grooming pass. Every ToDo story whose age in
   status meets `flow.age_days.todo` goes back to `planned`, with one Status
   log line, `status: todo → planned — groomed: in ToDo for <n> days (groom)`,

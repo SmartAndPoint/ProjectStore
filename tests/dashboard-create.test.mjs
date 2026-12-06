@@ -83,8 +83,10 @@ test("dashboard create: the three entries are labelled, run create with the kind
   assert.equal(by["create-story"].label, "Create story");
   // [dashboard-new#7] Each create row also takes the editor's text and its pictures.
   assert.deepEqual(Object.keys(by["create-initiative"].fields), ["title", "text", "files"]);
-  assert.deepEqual(Object.keys(by["create-epic"].fields), ["epic", "title", "initiative", "text", "files"]);
-  assert.deepEqual(Object.keys(by["create-story"].fields), ["epic", "title", "text", "files"]);
+  // [dashboard-priority#1] An epic and a story also take an optional priority.
+  assert.deepEqual(Object.keys(by["create-epic"].fields), ["epic", "title", "initiative", "priority", "text", "files"]);
+  assert.deepEqual(Object.keys(by["create-story"].fields), ["epic", "title", "priority", "text", "files"]);
+  for (const v of ["create-epic", "create-story"]) assert.equal(by[v].fields.priority.optional, true);
   assert.equal(by["create-epic"].fields.initiative.optional, true);
   for (const v of ["create-initiative", "create-epic", "create-story"]) assert.equal(by[v].fields.title.max, 200);
   const ok = (req) => {
@@ -1018,7 +1020,8 @@ test("dashboard initiative page: an initiative's panel offers Accept, Reject, De
   );
   assert.deepEqual(
     [...w.ui.itemCommands("epic", "PS-X").map((c) => c.label)],
-    ["Change initiative…", "No initiative…"],
+    // [dashboard-priority#3] An open epic's palette also sets its priority.
+    ["Change initiative…", "No initiative…", "Set priority…"],
   );
   const ro = page(STATE(writeOf(undefined, { can: false, reason: "read-only for the test" })));
   assert.equal(ro.ui.itemButtons("initiative", "faster-onboarding"), null);
@@ -1209,9 +1212,10 @@ test("dashboard initiative page: with lanes by initiative, an epic dropped in an
   const other = w.ui.dropEpic(boardCol(), { dim: "initiative", key: "other" }, stands);
   const none = w.ui.dropEpic(boardCol(), { dim: "initiative", key: "" }, stands);
   const elsewhere = w.ui.dropEpic(boardCol(), { dim: "initiative", key: "other" }, () => false);
+  // [dashboard-priority#7] A lane by priority takes an epic of another priority; its own lane takes none.
   const byPriority = w.ui.dropEpic(
     boardCol("A drag puts an epic under another initiative only."),
-    { dim: "priority", key: "p1" },
+    { dim: "priority", key: S.epics[0].priority },
     stands,
   );
   const card = w.ui.dragEpic(new El("div"), S.epics[0]);
@@ -1366,7 +1370,7 @@ test("dashboard assign page: Assign on a ToDo story, Clear assignee on a held Ba
   assert.deepEqual(words("dn"), []);
   assert.deepEqual(
     plain(w.ui.storyCommands(st(w, "t-ann"))).map((c) => c.label),
-    ["Back to Backlog…", "Assign…", "Clear assignee…"],
+    ["Back to Backlog…", "Assign…", "Clear assignee…", "Set priority…"],
   );
   const ro = page(holders(writeOf(undefined, { can: false, reason: "read-only for the test" })));
   for (const id of ["t-free", "t-ann", "b-ann"]) {
@@ -1593,7 +1597,7 @@ test("dashboard assign page: a page that cannot write, or one whose verbs have n
   const noHand = page(holders(writeOf(JSON.parse(JSON.stringify(WRITE_VERBS)).filter((v) => v.verb !== "handover"))));
   assert.notEqual(laneCard(noHand, st(noHand, "ip-ann")).draggable, true);
   const w = page(holders());
-  assert.notEqual(w.ui.dragCard(new El("div"), st(w, "ip-ann"), { dim: "priority", key: "p2" }).draggable, true);
+  assert.notEqual(w.ui.dragCard(new El("div"), st(w, "ip-ann"), { dim: "epic", key: "PS-X" }).draggable, true);
 });
 
 // [dashboard-assign#12]
@@ -1689,4 +1693,446 @@ test("dashboard assign page: a ToDo story held by Ann dropped in Bea's lane open
   dragStart(odd);
   assert.ok(!none.cls.has("drop-ok"));
   assert.match(none.querySelector(".col-why").text(), /cleared only in the Backlog or ToDo/);
+});
+
+// ─── The page's priority (dashboard-priority): contracts 2 to 8 ───
+
+// A state with a story in each column, a done epic beside the open ones, and the priority row.
+function prios(write = writeOf()) {
+  const S = holders(write);
+  S.epics.push({
+    id: "PS-D",
+    title: "Done one",
+    rel: "epics/PS-D/epic.md",
+    group: null,
+    place: 1,
+    status: "done",
+    priority: "p1",
+    stories: 0,
+    counts: { done: 1, active: 0, backlog: 0 },
+  });
+  S.stories.push(sto("aside", "superseded", null, "", false, false));
+  return S;
+}
+const selectOf = (el) => (el && el.tag === "select" ? el : null);
+const optionsOf = (sel) => sel.all().filter((e) => e.tag === "option");
+const choose = (sel, value) => ((sel.value = value), sel.fire("change", { target: { value } }));
+// A cell of a lane by priority, wired as views.js wires it.
+function prioCell(w, name, key) {
+  const c = { name, shows: [name] };
+  const cell = { dim: "priority", key };
+  const el = boardCol();
+  el.dataset = {};
+  el._why = (d) =>
+    w.ui.laneWhy(
+      w.p.S().stories.find((s) => s.ref === d.ref),
+      c,
+      cell,
+    ) ?? "";
+  const inLane = (ref) => w.p.S().stories.find((s) => s.ref === ref)?.priority === key;
+  return w.ui.dropColumn(el, c, inLane, cell);
+}
+const prioCard = (w, s) => w.ui.dragCard(new El("div"), s, { dim: "priority", key: s.priority });
+const ACTED = { ok: true, result: { changes: [{ field: "priority", from: "p2", to: "p0" }] }, write: null };
+// An action answer that adds one commit to the batch, as the server's write does.
+const committed = (w) => ({ ...ACTED, write: { ...w.p.S().write, batch: { branch: "dashboard/t/1", commits: 1 } } });
+
+// [dashboard-priority#2] [dashboard-priority#3]
+test("dashboard priority page: an open story's and a not-done epic's panel row is a select of p0 to p3 with its own selected, and the palette has Set priority… with the four, its own marked", () => {
+  const w = page(prios());
+  for (const id of ["b-free", "t-ann", "ip-ann"]) {
+    const sel = selectOf(w.ui.prioritySelect("story", st(w, id)));
+    assert.ok(sel, id);
+    assert.deepEqual(
+      optionsOf(sel).map((o) => o.value),
+      ["p0", "p1", "p2", "p3"],
+    );
+    assert.deepEqual(
+      optionsOf(sel).map((o) => o.text()),
+      ["p0: drop everything", "p1: high", "p2: normal", "p3: low"],
+    );
+    assert.deepEqual(
+      optionsOf(sel)
+        .filter((o) => o.selected)
+        .map((o) => o.value),
+      ["p2"],
+    );
+  }
+  const ep = w.p.S().epics.find((e) => e.id === "PS-X");
+  assert.ok(selectOf(w.ui.prioritySelect("epic", ep)));
+  const cmd = plain(w.ui.storyCommands(st(w, "b-free"))).find((c) => c.label === "Set priority…");
+  assert.ok(cmd);
+  const level = w.ui
+    .storyCommands(st(w, "b-free"))
+    .find((c) => c.label === "Set priority…")
+    .children();
+  assert.deepEqual(
+    plain(level).map((c) => [c.label, c.mark]),
+    [
+      ["p0: drop everything", false],
+      ["p1: high", false],
+      ["p2: normal", true],
+      ["p3: low", false],
+    ],
+  );
+  assert.ok(w.ui.itemCommands("epic", "PS-X").some((c) => c.label === "Set priority…"));
+});
+
+// [dashboard-priority#2] [dashboard-priority#3]
+test("dashboard priority page: a done or set-aside story, a done epic, an initiative and a page that cannot write get no select and no palette line (edge)", () => {
+  const w = page(prios());
+  for (const id of ["dn", "aside"]) {
+    assert.equal(w.ui.prioritySelect("story", st(w, id)), null, id);
+    assert.ok(!w.ui.storyCommands(st(w, id)).some((c) => c.label === "Set priority…"), id);
+  }
+  const done = w.p.S().epics.find((e) => e.id === "PS-D");
+  assert.equal(w.ui.prioritySelect("epic", done), null);
+  assert.ok(!w.ui.itemCommands("epic", "PS-D").some((c) => c.label === "Set priority…"));
+  assert.ok(!w.ui.itemCommands("initiative", "faster-onboarding").some((c) => c.label === "Set priority…"));
+  const ro = page(prios(writeOf(undefined, { can: false, reason: "read-only for the test" })));
+  assert.equal(ro.ui.prioritySelect("story", st(ro, "t-ann")), null);
+  const none = page(prios(writeOf(JSON.parse(JSON.stringify(WRITE_VERBS)).filter((v) => v.verb !== "priority"))));
+  assert.equal(none.ui.prioritySelect("story", st(none, "t-ann")), null);
+  assert.equal(none.ui.canPriority("story", st(none, "t-ann")), false);
+});
+
+// [dashboard-priority#4]
+test("dashboard priority page: a choice in the select sends one action at once, with no preview, and says what it set", async () => {
+  const w = page(prios(), { answers: {} });
+  w.ctx.__p.S().write.batch = null;
+  const sel = selectOf(w.ui.prioritySelect("story", st(w, "t-ann")));
+  // The answer's write carries the batch with one commit more.
+  w.ctx.fetch = (
+    (orig) =>
+    async (url, opts = {}) => {
+      if (url === "/api/action") {
+        w.posts.push({ url, ...JSON.parse(opts.body) });
+        return { status: 200, json: async () => committed(w) };
+      }
+      return orig(url, opts);
+    }
+  )(w.ctx.fetch);
+  choose(sel, "p0");
+  await settleUi();
+  assert.deepEqual(plain(w.posts.map((p) => p.url)), ["/api/action"], "no preview is asked");
+  assert.deepEqual(plain(w.posts[0]), {
+    url: "/api/action",
+    verb: "priority",
+    fields: { story: "PS-X/t-ann", priority: "p0" },
+  });
+  assert.deepEqual(plain(w.posts[0]), {
+    url: "/api/action",
+    verb: "priority",
+    fields: { story: "PS-X/t-ann", priority: "p0" },
+  });
+  assert.match(w.els["#write"].text(), /Priority of “t-ann” set to p0\./);
+});
+
+// [dashboard-priority#4]
+test("dashboard priority page: the select drawn while the state is read again after a pick is enabled", async () => {
+  const w = page(prios(), { answers: { "/api/action": ACTED } });
+  const seen = [];
+  w.ctx.render = () => seen.push(w.ui.prioritySelect("story", st(w, "t-ann"))?.disabled);
+  choose(selectOf(w.ui.prioritySelect("story", st(w, "t-ann"))), "p0");
+  await settleUi();
+  assert.ok(seen.length > 0, "the page drew again after the answer");
+  assert.equal(seen.at(-1), false);
+});
+
+// [dashboard-priority#4]
+test("dashboard priority page: the same priority sends nothing; a refusal says the core's words, and the select shows the state's priority again (failure)", async () => {
+  const w = page(prios(), {
+    answers: {
+      "/api/action": {
+        ok: false,
+        status: 200,
+        error: "story-changed-meanwhile: epics/PS-X/stories/t-ann.md changed before each of 5 attempts",
+      },
+    },
+  });
+  const sel = selectOf(w.ui.prioritySelect("story", st(w, "t-ann")));
+  choose(sel, "p2");
+  await settleUi();
+  assert.deepEqual(w.posts, [], "the same value is no action");
+  choose(sel, "p1");
+  await settleUi();
+  assert.equal(w.posts.length, 1);
+  const text = w.els["#write"].text();
+  assert.match(text, /The priority of “t-ann” was not changed\./);
+  assert.match(text, /changed before each of 5 attempts/);
+  const again = selectOf(w.ui.prioritySelect("story", st(w, "t-ann")));
+  assert.deepEqual(
+    optionsOf(again)
+      .filter((o) => o.selected)
+      .map((o) => o.value),
+    ["p2"],
+  );
+});
+
+// [dashboard-priority#4]
+test("dashboard priority page: an action that made no commit says the item already had it, and the palette's line sends the same action", async () => {
+  const w = page(prios(), { answers: { "/api/action": ACTED } });
+  const level = w.ui
+    .storyCommands(st(w, "ip-ann"))
+    .find((c) => c.label === "Set priority…")
+    .children();
+  level.find((c) => c.label.startsWith("p3")).run();
+  await settleUi();
+  assert.deepEqual(plain(w.posts[0]), {
+    url: "/api/action",
+    verb: "priority",
+    fields: { story: "PS-X/ip-ann", priority: "p3" },
+  });
+  assert.match(w.els["#write"].text(), /already had priority p3: nothing was written/);
+  const e = w.ui
+    .itemCommands("epic", "PS-X")
+    .find((c) => c.label === "Set priority…")
+    .children();
+  e.find((c) => c.label.startsWith("p1")).run();
+  await settleUi();
+  assert.deepEqual(plain(w.posts[1].fields), { epic: "PS-X", priority: "p1" });
+});
+
+// [dashboard-priority#5]
+test("dashboard priority page: P opens the palette at the priority level on an open story or an epic; elsewhere it says why in one line", () => {
+  const w = page(prios());
+  w.ui.priorityKey({ kind: "story", id: "PS-X/t-ann", it: st(w, "t-ann") });
+  assert.equal(w.palettes.length, 1);
+  assert.match(w.palettes[0].title, /^Priority: t-ann/);
+  assert.deepEqual(
+    plain(w.palettes[0].items).map((c) => c.mark),
+    [false, false, true, false],
+  );
+  w.ui.priorityKey({ kind: "epic", id: "PS-X", it: w.p.S().epics[0] });
+  assert.equal(w.palettes.length, 2);
+  const cases = [
+    [null, /Select or open a story or an epic first/],
+    [{ kind: "story", it: st(w, "dn") }, /A done story keeps its priority/],
+    [{ kind: "story", it: st(w, "aside") }, /set aside keeps its priority/],
+    [{ kind: "epic", it: w.p.S().epics.find((e) => e.id === "PS-D") }, /A done epic keeps its priority/],
+    [{ kind: "initiative", it: w.p.S().initiatives[0] }, /initiative's priority is changed in its fields/],
+  ];
+  for (const [c, re] of cases) {
+    const n = w.toasts.length;
+    w.ui.priorityKey(c);
+    assert.equal(w.palettes.length, 2, String(re));
+    assert.match(String(w.toasts.slice(n).flat().join(" ")), re);
+  }
+  const ro = page(prios(writeOf(undefined, { can: false, reason: "read-only for the test" })));
+  ro.ui.priorityKey({ kind: "story", it: st(ro, "t-ann") });
+  assert.match(String(ro.toasts.flat().join(" ")), /cannot write now/);
+  assert.match(src("keys.js"), /\["P", "Set the current story's or epic's priority"\]/);
+  assert.match(src("keys.js"), /k === "p"\) \(done\(\), writeUi\.priorityKey\(currentItem\(\)\)\)/);
+});
+
+// [dashboard-priority#6]
+test("dashboard priority page: in a lane by priority, a card dropped in another lane's cell of its own column sets that priority at once; another lane and another column takes none and says one change at a time", async () => {
+  const w = page(prios(), { answers: { "/api/action": ACTED } });
+  const p0 = prioCell(w, "ToDo", "p0");
+  const p0back = prioCell(w, "Backlog", "p0");
+  const card = prioCard(w, st(w, "t-free"));
+  onBoard(w, p0, p0back, card);
+  assert.equal(card.draggable, true);
+  dragStart(card);
+  assert.ok(p0.cls.has("drop-ok"), "the p0 lane's ToDo cell takes it");
+  assert.ok(!p0back.cls.has("drop-ok"));
+  assert.match(
+    p0back.querySelector(".col-why").text(),
+    /One change at a time: move the story within its own lane, or give it another priority within its column\./,
+  );
+  p0.fire("drop", { preventDefault() {} });
+  await settleUi();
+  assert.deepEqual(plain(w.posts[0]), {
+    url: "/api/action",
+    verb: "priority",
+    fields: { story: "PS-X/t-free", priority: "p0" },
+  });
+  assert.equal(dialogTitle(w), undefined, "no dialog");
+  const done = prioCell(w, "Done", "p0");
+  onBoard(w, done);
+  assert.match(
+    String(w.ui.laneWhy(st(w, "dn"), { name: "Done", shows: ["Done"] }, { dim: "priority", key: "p0" })),
+    /A done story keeps its priority/,
+  );
+  assert.equal(
+    w.ui.laneWhy(st(w, "t-free"), { name: "ToDo", shows: ["ToDo"] }, { dim: "priority", key: "p2" }),
+    null,
+    "its own lane is no matter of priority",
+  );
+});
+
+// [dashboard-priority#7]
+test("dashboard priority page: on the epics' board with lanes by priority an open epic is draggable and a cell of another lane in its column sets the epic's priority; a done epic is not, and the line says why (edge)", async () => {
+  const w = page(prios(), { answers: { "/api/action": ACTED } });
+  const S = w.p.S();
+  const ep = S.epics.find((e) => e.id === "PS-X");
+  const cell = { dim: "priority", key: "p3" };
+  const card = w.ui.dragEpic(new El("div"), ep, { dim: "priority", key: "p2" });
+  assert.equal(card.draggable, true);
+  const col = boardCol();
+  w.ui.dropEpic(col, cell, () => true);
+  onBoard(w, col, card);
+  dragStart(card);
+  assert.ok(col.cls.has("drop-ok"));
+  col.fire("drop", { preventDefault() {} });
+  await settleUi();
+  assert.deepEqual(plain(w.posts[0]), {
+    url: "/api/action",
+    verb: "priority",
+    fields: { epic: "PS-X", priority: "p3" },
+  });
+  const done = S.epics.find((e) => e.id === "PS-D");
+  assert.notEqual(w.ui.dragEpic(new El("div"), done, { dim: "priority", key: "p1" }).draggable, true);
+  assert.match(w.ui.epicPriorityWhy(done, cell), /A done epic keeps its priority/);
+  assert.equal(w.ui.epicPriorityWhy(ep, cell), "");
+  assert.doesNotMatch(src("views.js"), /A drag does not change a story's priority/);
+});
+
+// [dashboard-priority#8]
+test("dashboard priority page: New's Priority for an epic or a story is a select at the template's priority; a choice that differs is sent, the template's own is not; an initiative's stays text", () => {
+  const w = page(prios());
+  for (const kind of ["epic", "story"]) {
+    const f = { title: "T", id: "PS-N", epic: "PS-X" };
+    let changes = 0;
+    const sel = selectOf(w.ui.newPriority(kind, f, "p2", false, () => changes++));
+    assert.ok(sel, kind);
+    assert.deepEqual(
+      optionsOf(sel)
+        .filter((o) => o.selected)
+        .map((o) => o.value),
+      ["p2"],
+    );
+    assert.equal(w.ui.newFields(kind, f, "body", []).priority, undefined, `${kind}: the template's own is not sent`);
+    choose(sel, "p1");
+    assert.equal(changes, 1);
+    assert.equal(w.ui.newFields(kind, f, "body", []).priority, "p1");
+    choose(sel, "p2");
+    assert.equal(w.ui.newFields(kind, f, "body", []).priority, undefined);
+  }
+  assert.equal(
+    w.ui.newPriority("initiative", { title: "T" }, "p2", false, () => {}),
+    null,
+  );
+  const old = page(
+    prios(
+      writeOf(
+        JSON.parse(JSON.stringify(WRITE_VERBS)).map((v) =>
+          v.verb === "create-story"
+            ? { ...v, fields: Object.fromEntries(Object.entries(v.fields).filter(([k]) => k !== "priority")) }
+            : v,
+        ),
+      ),
+    ),
+  );
+  assert.equal(
+    old.ui.newPriority("story", { title: "T", epic: "PS-X" }, "p2", false, () => {}),
+    null,
+    "a server whose row takes no priority",
+  );
+  assert.match(
+    src("item.js"),
+    /writeUi\.newPriority\(kind, f, tf\.priority, st\.made, changed\) \|\| chipP\(tf\.priority\)/,
+  );
+});
+
+// [dashboard-priority#2]
+test("dashboard priority page: an epic set aside (deferred, superseded or parked) gets no select, and P says it keeps its priority (edge)", () => {
+  for (const status of ["deferred", "superseded", "parked", "closed"]) {
+    const w = page(prios());
+    const e = w.p.S().epics.find((x) => x.id === "PS-X");
+    e.status = status;
+    assert.equal(w.ui.prioritySelect("epic", e), null, status);
+    w.ui.priorityKey({ kind: "epic", it: e });
+    assert.equal(w.palettes.length, 0, status);
+    assert.match(
+      String(w.toasts.flat().join(" ")),
+      status === "closed" ? /A done epic keeps its priority/ : /An epic set aside keeps its priority/,
+      status,
+    );
+  }
+});
+
+// [dashboard-priority#4]
+test("dashboard priority page: a second choice before the first's answer sends nothing and says the last change is still being saved (edge)", async () => {
+  const w = page(prios(), { answers: { "/api/action": ACTED } });
+  const sel = selectOf(w.ui.prioritySelect("story", st(w, "t-ann")));
+  choose(sel, "p0");
+  const other = selectOf(w.ui.prioritySelect("story", st(w, "b-free")));
+  choose(other, "p1");
+  assert.match(w.els["#write"].text(), /The last change is still being saved\. Try again in a moment\./);
+  await settleUi();
+  assert.equal(w.posts.length, 1, "only the first choice is sent");
+  assert.deepEqual(plain(w.posts[0].fields), { story: "PS-X/t-ann", priority: "p0" });
+  // The second item's select shows the state's priority, not the refused pick.
+  const again = selectOf(w.ui.prioritySelect("story", st(w, "b-free")));
+  assert.deepEqual(
+    optionsOf(again)
+      .filter((o) => o.selected)
+      .map((o) => o.value),
+    ["p2"],
+  );
+});
+
+// [dashboard-priority#4]
+test("dashboard priority page: a choice while another step of the page runs names that step (edge)", async () => {
+  let release;
+  const w = page(prios());
+  const gate = new Promise((r) => (release = r));
+  w.ctx.fetch = (
+    (orig) =>
+    async (url, opts = {}) =>
+      url === "/api/refresh" ? (await gate, orig(url, opts)) : orig(url, opts)
+  )(w.ctx.fetch);
+  const run = w.ui.refresh();
+  await settleUi();
+  choose(selectOf(w.ui.prioritySelect("story", st(w, "t-ann"))), "p0");
+  assert.match(w.els["#write"].text(), /Getting the latest backlog… Try again in a moment\./);
+  assert.ok(!w.posts.some((p) => p.url === "/api/action"));
+  release();
+  await run;
+});
+
+// [dashboard-priority#5]
+test("dashboard priority page: P on the panel's focused select opens the palette and picks nothing; another letter picks nothing either (edge)", async () => {
+  const w = page(prios());
+  const sel = selectOf(w.ui.prioritySelect("story", st(w, "t-ann")));
+  let stopped = 0;
+  sel.fire("keydown", { key: "p", preventDefault: () => stopped++ });
+  sel.fire("keydown", { key: "x", preventDefault: () => stopped++ });
+  sel.fire("keydown", { key: "ArrowDown", preventDefault: () => stopped++ });
+  sel.fire("keydown", { key: " ", preventDefault: () => stopped++ });
+  sel.fire("keydown", { key: "1", preventDefault: () => stopped++ });
+  await settleUi();
+  assert.equal(stopped, 2, "the two letters are taken; the arrow, Space and a digit are not");
+  assert.equal(w.palettes.length, 1);
+  assert.match(w.palettes[0].title, /^Priority: t-ann/);
+  assert.deepEqual(w.posts, []);
+});
+
+// [dashboard-priority#6]
+test("dashboard priority page: in a lane by priority an In Progress or Review story is draggable, and a Done one is not (edge)", () => {
+  const w = page(prios());
+  assert.equal(prioCard(w, st(w, "ip-ann")).draggable, true);
+  assert.notEqual(prioCard(w, st(w, "dn")).draggable, true);
+  const ro = page(prios(writeOf(undefined, { can: false, reason: "read-only for the test" })));
+  assert.notEqual(prioCard(ro, st(ro, "ip-ann")).draggable, true);
+});
+
+// [dashboard-priority#7]
+test("dashboard priority page: the epics' board says what a drag does in words that name both kinds of lanes", () => {
+  const v = src("views.js");
+  assert.match(v, /With lanes by initiative or by priority, drag it to another lane of its column\./);
+  assert.match(
+    v,
+    /A drag puts an epic under another initiative or gives it another priority: show lanes by initiative or by priority for that\./,
+  );
+  assert.match(v, /An epic stands in the column its stories put it in\. A drag does not move it there\./);
+  assert.match(v, /if \(cell\?\.dim === "priority"\) return writeUi\.epicPriorityWhy\(e, cell\);/);
+});
+
+// [dashboard-priority#8]
+test("dashboard priority page: a priority chosen in New is kept with the unsaved inputs and counts as unsaved", () => {
+  const i = src("item.js");
+  assert.match(i, /\.\.\.\(\/\^p\[0-3\]\$\/\.test\(str\(was\.priority\)\) \? \{ priority: was\.priority \} : \{\}\)/);
+  assert.match(i, /\|\| !!fresh\.fields\.priority\);/);
 });

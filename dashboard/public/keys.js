@@ -92,10 +92,10 @@ function itemCommands(c) {
   const add = (label, run, more) => out.push(cmd(label, run, { group: g, ...more }));
   if (!ui.drawer || ui.drawer.id !== c.id) add("Open", () => openDrawer(c.kind, c.id), { key: "↵" });
   if (c.kind === "story") add(`Open its epic, ${c.it.epic}`, () => openDrawer("epic", c.it.epic), { icon: ICON.epic });
-  if (c.kind === "story") for (const m of writeUi.storyCommands(c.it)) add(m.label, m.run, { kw: m.kw }); // write.js
+  if (c.kind === "story") for (const m of writeUi.storyCommands(c.it)) add(m.label, m.run, { kw: m.kw, children: m.children }); // write.js
   if (c.kind === "epic" && c.it.initiative && S.initiatives.some((i) => i.id === c.it.initiative)) add("Open its initiative", () => openDrawer("initiative", c.it.initiative), { icon: ICON.initiative });
   if (c.kind === "epic" || c.kind === "initiative") for (const m of writeUi.itemCreateCommands(c.kind, c.id)) add(m.label, m.run, { kw: m.kw }); // write.js: New in it
-  if (c.kind === "epic" || c.kind === "initiative") for (const m of writeUi.itemCommands(c.kind, c.id)) add(m.label, m.run, { kw: m.kw }); // write.js: decide, fields, its initiative
+  if (c.kind === "epic" || c.kind === "initiative") for (const m of writeUi.itemCommands(c.kind, c.id)) add(m.label, m.run, { kw: m.kw, children: m.children }); // write.js: decide, fields, its initiative, an epic's priority
   if (ui.drawer && ui.drawer.id === c.id && ui.drawer.related) add(ui.drawer.tab === "rel" ? "Back to the text" : "Related, in full", () => showTab(ui.drawer, ui.drawer.tab === "rel" ? "doc" : "rel"));
   add("Copy a link to it", copyLink);
   return out;
@@ -220,6 +220,7 @@ const KEYS = [
   ["T", "Move the current story to ToDo"],
   ["B", "Send the current story back to the backlog"],
   ["A", "Assign the current story in ToDo to a person or an agent"],
+  ["P", "Set the current story's or epic's priority"],
   ["E", "Edit the current item's text"],
   ["R", "Read the vault again"],
   ["?", "This list"],
@@ -318,6 +319,7 @@ document.addEventListener("keydown", (e) => {
   } else if (k === "t") (done(), moveKey("todo"));
   else if (k === "b") (done(), moveKey("planned"));
   else if (k === "a") (done(), writeUi.assignKey(currentItem()?.kind === "story" ? currentItem().it : null));
+  else if (k === "p") (done(), writeUi.priorityKey(currentItem()));
   else if (k === "e") (done(), editKey());
   else if (k === "r") (done(), ui.view === "reports" && reportsUi.again(), load());
 });
