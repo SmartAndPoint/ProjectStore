@@ -944,6 +944,25 @@ test("user text: assignee-left and assignee-idle put the handover command alone 
   assert.deepEqual(lintFinding("assignee-idle", drawn(idle), [cmd("First Last")], fx.proj), []);
 });
 
+// [merge-record-check#1]
+test("user text: merge-record puts the line to add alone on its line after a lead, and its info the configure form after a lead naming the directory (rule 5)", async () => {
+  const { flowVault, closedStory, doctorRun, byCheck } = await import("./fixtures/flow.mjs");
+  const fx = flowVault({
+    vaultCfg: { merge_record_since: "2026-12-07" },
+    stories: {
+      "PS-X/story-a": closedStory({ id: "story-a", start: "2026-12-01T09:00:00.000Z", close: "2026-12-08T09:00:00Z" }),
+    },
+  });
+  const [warn] = byCheck(doctorRun(fx), "merge-record");
+  assert.ok(warn, "the warn");
+  const drawn = (f) => ({ ...f, group: "install" });
+  assert.deepEqual(lintFinding("merge-record", drawn(warn), ["No merge record: <why>"], fx.proj), []);
+  const bad = flowVault({ vaultCfg: { merge_record_since: "yesterday" } });
+  const [info] = byCheck(doctorRun(bad), "merge-record");
+  const set = packageCommand([], "configure", { args: "--set merge_record_since=<YYYY-MM-DD|now|->" });
+  assert.deepEqual(lintFinding("merge-record info", drawn(info), [set], bad.proj), []);
+});
+
 // [groom#1] [groom#3]
 test("user text: groom's plan and its views-left refusal put the command alone on its line, after a lead naming the directory, no --project", async () => {
   const { runGroom } = await import("../scripts/groom.mjs");

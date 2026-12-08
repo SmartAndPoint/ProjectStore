@@ -961,6 +961,7 @@ const EXAMPLES = {
     "{cmd} configure  # at a terminal: the settings, then what to change",
     "{cmd} configure --set statusline=on",
     "{cmd} configure --set agents.critic=fable{h}  # an agent's model, in that harness's overlay",
+    "{cmd} configure --set merge_record_since=now  # doctor asks done stories closed from now on for a merge record",
     "{cmd} configure --json  # the settings, for scripts and agents",
   ],
   install: ["{cmd} install{h}", "{cmd} plan{h}  # the same plan; nothing is written"],

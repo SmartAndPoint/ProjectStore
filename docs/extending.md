@@ -222,14 +222,22 @@ nothing checking that they agree — see the PS-I18N epic's backlog.
 
 `<vault>/.projectstore.json` (vault root — committed with the vault, survives
 clones) carries `spec_policy: required|optional`, `lifecycle_gates: on|off`,
-`spec_policy_since` and `gates_since` (ISO-8601). See ADR-007 and the spec
-policy ADR in the project vault, and `commands/doctor.md`, for which checks
-each key activates.
+`spec_policy_since` and `gates_since` (ISO-8601), and `merge_record_since`.
+See ADR-007 and the spec policy ADR in the project vault, and
+`commands/doctor.md`, for which checks each key activates.
 
 - `configure` stamps `spec_policy_since` when the policy becomes `required`,
   and `gates_since` when the lifecycle gates turn on. A done story closed
   before the date is legacy. The lifecycle checks read `spec_policy_since`,
   then `gates_since`.
+- `merge_record_since` is the day from which doctor asks each done story for
+  a merge record: one line under its Final Summary that says where its code
+  landed (`Merged: <url> …`, `Found on <ref> …` or
+  `No merge record: <reason>`). `configure --set merge_record_since=<value>`
+  sets it: a date as `YYYY-MM-DD`, `now` for the current instant, or `-` to
+  remove it. A done story closed on or after it (by `closed_at`, else by the
+  day it was created) with no such line gets a `merge-record` warning. It is
+  no stamp: nothing sets it for you, and the lifecycle checks do not read it.
 - A story may declare `no_spec: "<reason>"` at the plan gate instead of a
   covering spec. Under `required`, doctor accepts it. Under any policy it
   checks the declaration:

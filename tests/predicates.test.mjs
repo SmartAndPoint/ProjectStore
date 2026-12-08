@@ -4024,3 +4024,317 @@ test("gather band-wip contract 6: the skeleton is byte-identical with and withou
     assert.equal(withWip, without);
   }
 });
+
+// ─── The merge-record check (the merge-record-check spec, contract 1) ──
+//
+// Doctor's `merge-record` on fixture vaults, through runVaultChecks as
+// `doctor --vault` runs it. The record lines come from the recogniser's own
+// table (tests/fixtures/merge-record.mjs), so the two cannot drift.
+
+import { flowVault, storyText, closedStory, doctorRun } from "./fixtures/flow.mjs";
+import { RECORD_LINES, RECORD_SHA, underHeading } from "./fixtures/merge-record.mjs";
+import { ghStub } from "./fixtures/gh-stub.mjs";
+import { checkMergeRecord, storyCloseFindings, scanArtifacts, MERGE_RECORD_SET } from "../scripts/doctor.mjs";
+import { doctorAsync } from "../scripts/read-verbs.mjs";
+import { computeClose } from "../scripts/story-section.mjs";
+import { mergedLine, withMergedLine } from "../scripts/follow-plan.mjs";
+import { packageCommand } from "../scripts/harness.mjs";
+import { fromTerminalIn } from "../scripts/lib.mjs";
+import { run as runBin } from "../scripts/cli.mjs";
+import { closure } from "./fixtures/imports.mjs";
+
+const MR_KEY = "2026-12-07";
+const mrOf = (findings) => findings.filter((f) => f.check === "merge-record");
+const mrRel = (slug) => `epics/PS-X/stories/${slug}.md`;
+// A done story closed through the writers at `close`, started a week before.
+const doneAt = (id, close, fm = {}) => closedStory({ id, start: "2026-12-01T09:00:00.000Z", close, fm });
+// A story set to done by a hand edit: the status line alone, no closed_at.
+const doneByHand = (id, created, updated = created) => storyText({ id, created, updated, status: "done" });
+// The text with section `id`'s body replaced by `body`, its heading kept.
+function mrSection(text, id, body) {
+  const m = text.match(headingLineRe(id));
+  const start = m.index + m[0].trimEnd().length;
+  const next = text.slice(start).search(/^## /m);
+  return `${text.slice(0, start)}\n\n${body}\n\n${text.slice(next === -1 ? text.length : start + next)}`;
+}
+
+// [merge-record-check#1]
+test("merge-record: a done story closed on 2026-12-08 with no record line, under merge_record_since 2026-12-07, gets one warn on its file with the line to add by hand", () => {
+  const fx = flowVault({
+    vaultCfg: { merge_record_since: MR_KEY },
+    stories: { "PS-X/story-a": doneAt("story-a", "2026-12-08T09:00:00Z") },
+  });
+  const found = mrOf(doctorRun(fx));
+  assert.equal(found.length, 1, JSON.stringify(found));
+  const [f] = found;
+  assert.deepEqual([f.level, f.file], ["warn", mrRel("story-a")]);
+  // The one way out that clears it today, the line to copy alone on its own
+  // line after a lead ending with a colon; no command acts on other stories.
+  assert.deepEqual(f.message.split("\n"), [
+    `Done story closed on or after merge_record_since (${MR_KEY}) has no merge record under Final Summary, the line that says where its code landed. Add this line under Final Summary, with your reason in place of <why>:`,
+    "No merge record: <why>",
+  ]);
+  assert.doesNotMatch(f.message, /follow|--write|projectstore[:-]story/);
+  // That line, with a reason, clears the warn.
+  const path = join(fx.vault, mrRel("story-a"));
+  writeFileSync(
+    path,
+    underHeading(readFileSync(path, "utf8"), "final_summary", ["No merge record: shipped before the gate"]),
+  );
+  assert.deepEqual(mrOf(doctorRun(fx)), []);
+  writeFileSync(path, doneAt("story-a", "2026-12-08T09:00:00Z"));
+  // Not behind lifecycle_gates, and gates_since is not read: the same warn
+  // with the gates on and a gates_since after the close.
+  writeFileSync(
+    join(fx.vault, ".projectstore.json"),
+    JSON.stringify({ merge_record_since: MR_KEY, lifecycle_gates: "on", gates_since: "2027-01-01T00:00:00.000Z" }),
+  );
+  assert.equal(mrOf(doctorRun(fx)).length, 1, "the gates and their date change nothing");
+});
+
+// [merge-record-check#1]
+test("merge-record: a story closed on 2026-12-06, one with no closed_at created 2026-07-01 and updated 2026-12-09, and a vault with no key get nothing (edge)", () => {
+  const fx = flowVault({
+    vaultCfg: { merge_record_since: MR_KEY },
+    stories: {
+      "PS-X/story-early": doneAt("story-early", "2026-12-06T23:59:59.999Z"),
+      "PS-X/story-old": doneByHand("story-old", "2026-07-01", "2026-12-09"),
+      "PS-X/story-old-two": doneByHand("story-old-two", "2026-07-03", "2026-12-09"),
+    },
+  });
+  assert.deepEqual(mrOf(doctorRun(fx)), []);
+  const none = flowVault({ stories: { "PS-X/story-a": doneAt("story-a", "2026-12-08T09:00:00Z") } });
+  assert.deepEqual(mrOf(doctorRun(none)), [], "a vault without the key");
+  const other = flowVault({
+    vaultCfg: { lifecycle_gates: "on", gates_since: "2026-11-08T00:00:00.000Z" },
+    stories: { "PS-X/story-a": doneAt("story-a", "2026-12-08T09:00:00Z") },
+  });
+  assert.deepEqual(mrOf(doctorRun(other)), [], "gates_since is no merge_record_since");
+  // Only done stories: one in review closed by nobody, created after the key, has none.
+  const review = flowVault({
+    vaultCfg: { merge_record_since: MR_KEY },
+    stories: { "PS-X/story-r": storyText({ id: "story-r", created: "2026-12-08", status: "review" }) },
+  });
+  assert.deepEqual(mrOf(doctorRun(review)), []);
+});
+
+// [merge-record-check#1]
+test("merge-record: a story created on 2026-12-08 and set to done by a hand edit, with no closed_at and no record line, gets the warn (edge)", () => {
+  const fx = flowVault({
+    vaultCfg: { merge_record_since: MR_KEY },
+    stories: {
+      "PS-X/story-hand": doneByHand("story-hand", "2026-12-08"),
+      "PS-X/story-same-day": doneByHand("story-same-day", MR_KEY),
+    },
+  });
+  assert.deepEqual(
+    mrOf(doctorRun(fx)).map((f) => f.file),
+    [mrRel("story-hand"), mrRel("story-same-day")].sort(),
+  );
+  // A key set with `now` holds an instant: closed_at compares to the
+  // instant, created to its UTC day.
+  const at = "2026-12-07T09:29:15.832Z";
+  const now = flowVault({
+    vaultCfg: { merge_record_since: at },
+    stories: {
+      "PS-X/story-before": doneAt("story-before", "2026-12-07T08:00:00.000Z"),
+      "PS-X/story-after": doneAt("story-after", at),
+      "PS-X/story-hand": doneByHand("story-hand", MR_KEY),
+      "PS-X/story-day-before": doneByHand("story-day-before", "2026-12-06"),
+    },
+  });
+  assert.deepEqual(
+    mrOf(doctorRun(now)).map((f) => f.file),
+    [mrRel("story-after"), mrRel("story-hand")],
+  );
+});
+
+// [merge-record-check#1]
+test("merge-record: three done stories closed after the key, each with one record form under ## Итоговое резюме, vault-only among them, get no warn (edge)", () => {
+  const ru = (t) => t.replace(/^## Final Summary$/m, "## Итоговое резюме");
+  const forms = RECORD_LINES.filter(([name]) => name !== "merged with no merge commit");
+  assert.equal(forms.length, 3);
+  assert.ok(forms.some(([, line]) => line === "No merge record: vault-only change"));
+  const stories = {};
+  for (const [k, [, line]] of forms.entries())
+    stories[`PS-X/story-${k}`] = underHeading(ru(doneAt(`story-${k}`, "2026-12-08T09:00:00Z")), "final_summary", [
+      line,
+    ]);
+  const fx = flowVault({ vaultCfg: { merge_record_since: MR_KEY }, stories });
+  for (const text of Object.values(stories)) assert.match(text, /^## Итоговое резюме$/m);
+  assert.deepEqual(mrOf(doctorRun(fx)), []);
+  // A line that is no record leaves the warn: a list marker, or a fenced line.
+  writeFileSync(
+    join(fx.vault, "epics", "PS-X", "stories", "story-0.md"),
+    underHeading(ru(doneAt("story-0", "2026-12-08T09:00:00Z")), "final_summary", [`- ${forms[0][1]}`]),
+  );
+  assert.deepEqual(
+    mrOf(doctorRun(fx)).map((f) => f.file),
+    [mrRel("story-0")],
+  );
+});
+
+// [merge-record-check#1]
+test("merge-record: merge_record_since yesterday gives one info naming the file, the value and configure's --set form, and no warn for two stories it would flag (failure)", () => {
+  const fx = flowVault({
+    vaultCfg: { merge_record_since: "yesterday" },
+    stories: {
+      "PS-X/story-a": doneAt("story-a", "2026-12-08T09:00:00Z"),
+      "PS-X/story-b": doneByHand("story-b", "2026-12-09"),
+    },
+  });
+  const found = mrOf(doctorRun(fx));
+  assert.equal(found.length, 1, JSON.stringify(found));
+  const [f] = found;
+  assert.deepEqual([f.level, f.file], ["info", ".projectstore.json"]);
+  assert.deepEqual(f.message.split("\n"), [
+    `merge_record_since in the vault's .projectstore.json is "yesterday", which is not a date, so done stories are not checked for a merge record. Next: set a day as YYYY-MM-DD, or now, or remove the key with -, ${fromTerminalIn(fx.proj)}:`,
+    packageCommand([], "configure", { args: MERGE_RECORD_SET }),
+  ]);
+  assert.equal(MERGE_RECORD_SET, "--set merge_record_since=<YYYY-MM-DD|now|->");
+  // A number, an empty string and a date on no calendar day do not read either.
+  for (const value of [20261207, "", "2026-02-30"]) {
+    const [only, ...rest] = checkMergeRecord(scanArtifacts(fx.cfg, loadLayout("engineering")), {
+      merge_record_since: value,
+    });
+    assert.deepEqual([only.level, rest.length], ["info", 0], String(value));
+  }
+});
+
+// [merge-record-check#1]
+test("merge-record: a flagged story is no refusal; follow --write closes a merged review story with its Merged: line and no warn; the close gate closes one it then flags (edge)", async () => {
+  const URL7 = "https://github.com/acme/app/pull/7";
+  const merged = {
+    url: URL7,
+    state: "MERGED",
+    isDraft: false,
+    isCrossRepository: false,
+    baseRefName: "main",
+    createdAt: "2026-11-01T08:00:00Z",
+    mergedAt: "2026-11-02T10:00:00Z",
+    mergeCommit: { oid: RECORD_SHA },
+    updatedAt: "2026-11-02T10:00:00Z",
+    closedAt: "2026-11-02T10:00:00Z",
+    body: "",
+  };
+  const ready = (t) => mrSection(mrSection(t, "acceptance", "- [x] it works"), "final_summary", "Shipped.");
+  const review = ready(
+    storyText({
+      id: "story-b",
+      created: "2026-11-01",
+      log: [
+        { to: "in-progress", at: "2026-11-01T09:00:00.000Z" },
+        { to: "review", at: "2026-11-01T12:00:00.000Z" },
+      ],
+      fm: { started_at: JSON.stringify("2026-11-01T09:00:00.000Z"), external_refs: JSON.stringify({ pr: URL7 }) },
+    }),
+  );
+  const flagged = ready(doneAt("story-a", "2026-11-05T09:00:00Z"));
+  const fx = flowVault({
+    vaultCfg: { merge_record_since: "2026-11-01" },
+    stories: { "PS-X/story-a": flagged, "PS-X/story-b": review },
+  });
+  const layout = loadLayout("engineering");
+  const vaultCfg = JSON.parse(readFileSync(join(fx.vault, ".projectstore.json"), "utf8"));
+  // The flagged story: doctor warns, and the close's refusal holds nothing for it.
+  assert.deepEqual(
+    mrOf(doctorRun(fx)).map((f) => f.file),
+    [mrRel("story-a")],
+  );
+  const refusal = storyCloseFindings(scanArtifacts(fx.cfg, layout), vaultCfg, layout);
+  assert.ok(!refusal.some((f) => f.check === "merge-record"), JSON.stringify(refusal));
+  // follow --write: the merged review story is done, with follow's line, and no warn.
+  const stub = ghStub(mkdtempSync(join(tmpdir(), "ps-gh-")), { prs: [merged] });
+  const sink = () => {
+    const s = { text: "", write: (c) => ((s.text += c), true), isTTY: false };
+    return s;
+  };
+  const stdout = sink();
+  const stderr = sink();
+  const code = await runBin(["follow", "--write", "--json", "--project", fx.proj], {
+    env: { ...stub.env(), CI: "1" },
+    cwd: fx.proj,
+    stdout,
+    stderr,
+    stdin: { isTTY: false },
+  });
+  assert.equal(code, 0, stdout.text + stderr.text);
+  const closed = readFileSync(join(fx.vault, "epics", "PS-X", "stories", "story-b.md"), "utf8");
+  assert.match(closed, /^status: done$/m);
+  assert.ok(closed.includes(mergedLine(merged)), closed);
+  assert.deepEqual(
+    mrOf(doctorRun(fx)).map((f) => f.file),
+    [mrRel("story-a")],
+    "only the flagged story is left",
+  );
+  // The line follow writes for a merged pull request ends the flagged story's warn.
+  writeFileSync(join(fx.vault, "epics", "PS-X", "stories", "story-a.md"), withMergedLine(flagged, mergedLine(merged)));
+  assert.deepEqual(mrOf(doctorRun(fx)), []);
+  // The close gate's computation closes an in-progress story at the run time,
+  // past the key; doctor flags it, and the refusal holds nothing for it.
+  const open = ready(
+    storyText({
+      id: "story-c",
+      created: "2026-11-20",
+      log: [{ to: "in-progress", at: "2026-11-20T09:00:00.000Z" }],
+    }),
+  );
+  const gate = computeClose(open, { day: "2026-12-07" });
+  assert.equal(gate.changed, true);
+  assert.match(gate.text, /^status: done$/m);
+  writeFileSync(join(fx.vault, "epics", "PS-X", "stories", "story-c.md"), gate.text);
+  assert.deepEqual(
+    mrOf(doctorRun(fx)).map((f) => f.file),
+    [mrRel("story-c")],
+  );
+  const after = storyCloseFindings(scanArtifacts(fx.cfg, layout), vaultCfg, layout);
+  assert.ok(!after.some((f) => f.check === "merge-record"), JSON.stringify(after));
+});
+
+// [merge-record-check#1]
+test("merge-record: doctor --vault, a full run and the MCP tool's doctor give the same findings, and the check reads no git and no gh", async () => {
+  const fx = flowVault({
+    vaultCfg: { merge_record_since: MR_KEY },
+    stories: {
+      "PS-X/story-a": doneAt("story-a", "2026-12-08T09:00:00Z"),
+      "PS-X/story-b": underHeading(doneAt("story-b", "2026-12-08T09:00:00Z"), "final_summary", [RECORD_LINES[0][1]]),
+    },
+  });
+  const spawned = (args) => {
+    const r = spawnSync(
+      process.execPath,
+      [join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "doctor.mjs"), ...args],
+      {
+        cwd: fx.proj,
+        encoding: "utf8",
+        env: { ...process.env, CLAUDE_PROJECT_DIR: fx.proj },
+      },
+    );
+    return mrOf(JSON.parse(r.stdout));
+  };
+  const vault = spawned(["--vault", "--json"]);
+  assert.deepEqual(
+    vault.map((f) => [f.level, f.file]),
+    [["warn", mrRel("story-a")]],
+  );
+  assert.deepEqual(spawned(["--json"]), vault, "a full run");
+  const tool = await doctorAsync({ vault: true }, { project: fx.proj, env: process.env });
+  assert.deepEqual(mrOf(tool.envelope.result), vault, "the MCP tool's doctor");
+  // The MCP server spawns doctor.mjs, whose closure reaches the recogniser.
+  const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+  assert.ok(closure("scripts/doctor.mjs", { root: REPO_ROOT }).includes("scripts/status-log.mjs"));
+  // The check itself: story text and the vault config only, no process at all.
+  const src = checkMergeRecord.toString();
+  for (const re of [/gitRun|trunkHistory|commitsSince|spawn|execFile|\bgh\b|readFileSync|readdirSync/])
+    assert.doesNotMatch(src, re);
+  assert.equal(
+    mrOf(
+      checkMergeRecord(
+        scanArtifacts(fx.cfg, loadLayout("engineering")),
+        { merge_record_since: MR_KEY },
+        { proj: fx.proj },
+      ),
+    ).length,
+    1,
+  );
+});
