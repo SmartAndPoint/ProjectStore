@@ -281,6 +281,15 @@ resistance. v0.13 makes that safe instead of forbidden:
   is a git repository it reads `git worktree list`, `git merge-base` and
   `git cat-file` first, and leaves alone a story a linked worktree's branch
   changed.
+- **The merge record** is one line under a done story's Final Summary that
+  says where its code landed: `Merged: <url> …`, the line `follow` writes when
+  it closes a story at a merge; `Found on <ref> …`; or
+  `No merge record: <reason>`, written by a person. When the vault sets
+  `merge_record_since` (`configure --set merge_record_since=<YYYY-MM-DD|now|->`),
+  doctor warns on each done story closed since that day with no such line, and
+  names the line to add by hand. Stories closed before the day are not checked, so
+  an older vault stays quiet. The check reads only the vault's files, no git
+  and no `gh`, and it never stops a close.
 - **`handover`** gives one person's open stories to another:
   `handover --from <name> --to <name> --reason "<why>"`, or one story with
   `--story <EPIC>/<id>`. Open means neither done nor set aside, so planned,

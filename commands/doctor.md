@@ -188,6 +188,19 @@ You are running projectstore diagnostics (ADR-005: umbrella doctor).
   ADR-007), never the machine-local config. `spec-links` integrity runs
   whenever specs exist. Legacy stories (done before `spec_policy_since`, else
   `gates_since`, or done with no `closed_at`) are exempt by design.
+- `merge-record` runs only while the vault's `.projectstore.json` sets
+  `merge_record_since`, under every policy and whatever `lifecycle_gates`
+  says. It warns on each done story closed on or after that day (its
+  `closed_at`, else the day it was created) whose Final Summary holds no merge
+  record: a line `Merged: <url> …`, `Found on <ref> …` or
+  `No merge record: <reason>` that says where the story's code landed. Relay
+  the finding's way out as it is, the line to add alone on its line:
+  `No merge record: <why>` under Final Summary, by hand. The reason is the
+  user's: ask for it, never invent one. A value that is not a date gives
+  one note and no warning; `configure --set merge_record_since=<YYYY-MM-DD|now|->`
+  sets or removes the key. The check reads no git and no `gh`, and it never
+  stops a close: `follow` and the close gate do not refuse on it. `--fix`
+  does not repair it.
 - The opt-out checks run under every policy: `no-spec` (an empty reason,
   `no_spec` beside `specs:`, or three or more source files), `no-spec-share`
   (opt-outs against covered stories). `gates-since` suggests the stamp for

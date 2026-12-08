@@ -30,6 +30,10 @@ import {
   upsertHeaderField,
   removeHeaderField,
   unsetFm,
+  mergeRecordOf,
+  mergeRecords,
+  mergeRecordInForce,
+  VAULT_ONLY_REASON,
 } from "../scripts/status-log.mjs";
 import {
   loadTemplate,
@@ -39,6 +43,15 @@ import {
   parseFrontmatter,
 } from "../scripts/lib.mjs";
 import { withLine } from "./fixtures/flow.mjs";
+import { mergedLine } from "../scripts/follow-plan.mjs";
+import {
+  RECORD_LINES,
+  NOT_RECORD_LINES,
+  RECORD_URL,
+  RECORD_SHA,
+  RECORD_AT,
+  underHeading,
+} from "./fixtures/merge-record.mjs";
 
 const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
 const LOCALES = readdirSync(join(REPO, "templates")).filter((d) =>
@@ -648,4 +661,97 @@ test("epic row add: a new epic from each bundled template has a Stories table wi
     assert.equal((r.text.match(/\]\(\.\/stories\//g) || []).length, 1, lang);
     assert.ok(r.row.endsWith(" | planned | Первая |"), `${lang}: ${r.row}`);
   }
+});
+
+// ─── The merge record (the merge-record spec, contract 1) ─────────────
+
+// [merge-record#1]
+test("merge record: under the Final Summary heading of every bundled language, a line of each form is a record of its form", () => {
+  assert.ok(
+    ["ru", "de", "zh"].every((l) => LOCALES.includes(l)),
+    LOCALES.join(", "),
+  );
+  for (const lang of LOCALES)
+    for (const [name, line, form] of RECORD_LINES) {
+      const t = underHeading(story(lang), "final_summary", [line]);
+      const all = mergeRecords(t);
+      assert.equal(all.length, 1, `${lang}, ${name}`);
+      assert.equal(all[0].form, form, `${lang}, ${name}`);
+      assert.equal(all[0].line, line, `${lang}, ${name}`);
+      assert.deepEqual(mergeRecordInForce(t), all[0], `${lang}, ${name}`);
+    }
+  // The parts each form names.
+  const [merged, bare, found, reason] = RECORD_LINES.map(([, line]) => mergeRecordOf(line));
+  assert.deepEqual(
+    [merged.url, merged.sha, merged.at],
+    [RECORD_URL, RECORD_SHA, RECORD_AT],
+    "Merged: names the url, the merge commit and the instant",
+  );
+  assert.equal(bare.sha, null, "no merge commit, no sha");
+  assert.deepEqual([found.ref, found.sha, found.at], ["origin/main", RECORD_SHA, RECORD_AT]);
+  assert.equal(reason.reason, VAULT_ONLY_REASON);
+  // Trimmed: spaces around a line, and a CRLF line end, do not matter.
+  assert.equal(mergeRecordOf(`  ${RECORD_LINES[0][1]}  \r`).form, "merged");
+  // The line follow writes today reads as a record, with a merge commit and without.
+  for (const pr of [
+    { url: RECORD_URL, mergedAt: "2026-12-08T09:00:00Z", mergeCommit: { oid: RECORD_SHA } },
+    { url: RECORD_URL, mergedAt: "2026-12-08T09:00:00Z", mergeCommit: null },
+  ]) {
+    const r = mergeRecordOf(mergedLine(pr));
+    assert.deepEqual(
+      [r.form, r.url, r.sha, r.at],
+      ["merged", RECORD_URL, pr.mergeCommit ? RECORD_SHA : null, RECORD_AT],
+    );
+  }
+});
+
+// [merge-record#1]
+test("merge record: a list marker, an instant that does not read, a sha of 6 or of 41 hex digits and an empty reason are no record (edge)", () => {
+  for (const [why, line] of NOT_RECORD_LINES) {
+    assert.equal(mergeRecordOf(line), null, why);
+    assert.deepEqual(mergeRecords(underHeading(story(), "final_summary", [line])), [], why);
+  }
+  // An instant on no calendar day, in nowIso() form, does not read either.
+  assert.equal(mergeRecordOf(`Merged: ${RECORD_URL}, 2026-02-30T09:00:00.000Z.`), null);
+  // The forms are exact: a missing final period, or another word, is none.
+  assert.equal(mergeRecordOf(`Merged: ${RECORD_URL}, ${RECORD_AT}`), null);
+  assert.equal(mergeRecordOf(`merged: ${RECORD_URL}, ${RECORD_AT}.`), null);
+});
+
+// [merge-record#1]
+test("merge record: a line under a ### heading inside Final Summary counts; one in a code fence there, or under Technical Notes, does not (edge)", () => {
+  let t = underHeading(story(), "final_summary", [
+    "### Notes",
+    "",
+    "No merge record: under a sub-heading",
+    "",
+    "```",
+    "No merge record: in a fence",
+    "```",
+    "",
+    "~~~",
+    `Merged: ${RECORD_URL}, ${RECORD_AT}.`,
+    "~~~",
+  ]);
+  t = underHeading(t, "technical_notes", ["No merge record: under Technical Notes"]);
+  const all = mergeRecords(t);
+  assert.deepEqual(
+    all.map((r) => r.line),
+    ["No merge record: under a sub-heading"],
+  );
+  // No Final Summary section at all: null, which no record line can be in.
+  const none = story().replace(headingLineRe("final_summary"), "## Something else");
+  assert.equal(mergeRecords(none), null);
+  assert.equal(mergeRecordInForce(none), null);
+});
+
+// [merge-record#1]
+test("merge record: with No merge record: waiting for review, then a Merged: line, the Merged: line is in force (edge)", () => {
+  const merged = RECORD_LINES[0][1];
+  const t = underHeading(story("ru"), "final_summary", ["No merge record: waiting for review", "", "Shipped.", merged]);
+  assert.equal(mergeRecords(t).length, 2);
+  assert.equal(mergeRecordInForce(t).line, merged);
+  assert.equal(mergeRecordInForce(t).form, "merged");
+  // A Final Summary with text and no record line has none in force.
+  assert.equal(mergeRecordInForce(underHeading(story(), "final_summary", ["Shipped."])), null);
 });

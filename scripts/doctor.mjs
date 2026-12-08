@@ -166,6 +166,7 @@ import { checkRankTies } from "./rank.mjs";
 import { readFlowStories } from "./flow-stories.mjs";
 import { checkVerbMarks } from "./verb-mark.mjs";
 import { storyState } from "./stages.mjs";
+import { stampMs, sameStatus, mergeRecords } from "./status-log.mjs";
 import { resolveBinding, mainCheckoutOfProject } from "./worktree.mjs";
 import { missingScaffoldRequirements, kindsOf } from "./scaffold.mjs";
 import { GUIDE_NAME, guidesDir, parseGuide, resolveGuide } from "./guides.mjs";
@@ -2848,6 +2849,65 @@ export function storyCloseFindings(artifacts, vaultCfg, layout) {
   ].filter((f) => CLOSE_KINDS.has(f.check));
 }
 
+// ─── The merge record (the merge-record-check spec, contract 1) ───────
+//
+// Behind `merge_record_since` in the vault config, never behind
+// lifecycle_gates: a done story closed on or after that instant (a date reads
+// as 00:00 UTC) with no record line under Final Summary gets one warn. Closed
+// means its `closed_at`, read by the stamp reader; with none that reads (a
+// hand edit leaves none), its `created` day, on or after the key's UTC day.
+// It reads neither gates_since nor spec_policy_since and knows no legacy
+// story, so a vault's older done stories, which carry no record, stay quiet.
+// It reads the story files only, no git and no gh, and its kind is not one of
+// CLOSE_KINDS: it reports, and never refuses follow's close or the gate.
+// The warn names one way out, the one that clears it today: a reason line by
+// hand. The close gate's record and follow's re-check of done stories each
+// add theirs with their own stories.
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const MERGE_RECORD_SET = "--set merge_record_since=<YYYY-MM-DD|now|->";
+
+export function checkMergeRecord(artifacts, vaultCfg, { proj = projectRoot() } = {}) {
+  if (!vaultCfg || !Object.hasOwn(vaultCfg, "merge_record_since")) return [];
+  const value = vaultCfg.merge_record_since;
+  const since = typeof value === "string" ? stampMs(value) : null;
+  if (since === null)
+    return [
+      finding(
+        "vault",
+        "info",
+        "merge-record",
+        `merge_record_since in the vault's .projectstore.json is ${JSON.stringify(String(value))}, which is not a date, so done stories are not checked for a merge record. Next: set a day as YYYY-MM-DD, or now, or remove the key with -, ${fromTerminalIn(proj)}:\n${packageCommand([], "configure", { args: MERGE_RECORD_SET })}`,
+        ".projectstore.json",
+      ),
+    ];
+  const out = [];
+  for (const story of artifacts.filter((a) => a.kind === "story")) {
+    if (!sameStatus(story.fm.status, "done")) continue;
+    const closed = stampMs(story.fm.closed_at);
+    const created = closed === null ? stampMs(story.fm.created) : null;
+    const after =
+      closed !== null
+        ? closed >= since
+        : created !== null && Math.floor(created / DAY_MS) >= Math.floor(since / DAY_MS);
+    if (!after) continue;
+    const records = mergeRecords(story.body);
+    if (records && records.length) continue;
+    out.push(
+      finding(
+        "vault",
+        "warn",
+        "merge-record",
+        [
+          `Done story closed on or after merge_record_since (${value}) has no merge record under Final Summary, the line that says where its code landed. Add this line under Final Summary, with your reason in place of <why>:`,
+          "No merge record: <why>",
+        ].join("\n"),
+        story.rel,
+      ),
+    );
+  }
+  return out;
+}
+
 // ─── Contract scenarios and citations (the spec policy ADR, Part A) ───
 
 // A spec's Behavioral contracts as data. A contract is a top-level numbered
@@ -4339,6 +4399,9 @@ export function runVaultChecks(
     () => checkSpecCoverage(artifacts, vaultCfg, layout),
     () => checkSpecAcceptance(layout, artifacts, vaultCfg),
     () => checkLifecycleGates(artifacts, vaultCfg),
+    // The merge record reads Final Summary through the registry; a report,
+    // never a gate (outside storyCloseFindings above).
+    () => checkMergeRecord(artifacts, vaultCfg, { proj }),
     () => checkSpecAliases(artifacts),
     () => checkScenarioShape(artifacts),
     () => checkHappyPathOnly(artifacts),

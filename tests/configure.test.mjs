@@ -1318,3 +1318,127 @@ test("configure flow: a flow node or the whole file broken between PLAN and APPL
   assert.match(again.failed.message, /flow\.wip stopped being an object after the plan/);
   assert.deepEqual(json(join(q.vault, ".projectstore.json")), { flow: { wip: "x" } });
 });
+
+// ─── merge_record_since (the merge-record-check spec, contract 2; the
+// configure spec's contracts 2 and 3 as amended 2026-12-07) ─────────────
+
+const MR_FILE = (p) => join(p.vault, ".projectstore.json");
+
+// [merge-record-check#2] [configure#2] [configure#7]
+test("configure merge_record_since: --set merge_record_since=2026-12-07 writes the date as typed, keeps spec_policy and flow, and the PLAN says what it does", async () => {
+  const cfg = { spec_policy: "optional", flow: { window_weeks: 4 } };
+  const p = project({ vaultCfg: JSON.stringify(cfg) });
+  const bindingBefore = read(join(p.proj, ".projectstore", "projectstore.json"));
+  const { r, text } = await configure(p, { set: ["merge_record_since=2026-12-07"] });
+  assert.equal(r.code, 0, r.message || r.usage);
+  assert.deepEqual(json(MR_FILE(p)), { ...cfg, merge_record_since: "2026-12-07" });
+  assert.equal(read(join(p.proj, ".projectstore", "projectstore.json")), bindingBefore, "the binding is untouched");
+  assert.match(text, /merge_record_since +not set → 2026-12-07/);
+  assert.match(text, /team change/);
+  assert.match(
+    text.replace(/\s+/g, " "),
+    /done stories closed on or after 2026-12-07 need a merge record; doctor warns on one without it/,
+  );
+  // The same date again plans nothing and writes nothing.
+  const before = tree(p.proj, p.vault);
+  const again = await configure(p, { set: ["merge_record_since=2026-12-07"] });
+  assert.equal(again.r.code, 0);
+  assert.match(again.text, /Nothing to change/);
+  assert.deepEqual(tree(p.proj, p.vault), before);
+});
+
+// [merge-record-check#2] [configure#2]
+test("configure merge_record_since: now stores the run's instant in nowIso() form, then - removes the key, then - again plans nothing", async () => {
+  const p = project({ vaultCfg: JSON.stringify({ keep: 1 }) });
+  const t0 = new Date().toISOString();
+  const set = await configure(p, { set: ["merge_record_since=now"] });
+  const t1 = new Date().toISOString();
+  assert.equal(set.r.code, 0, set.r.message || set.r.usage);
+  const at = json(MR_FILE(p)).merge_record_since;
+  assert.match(at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/, "nowIso() form");
+  assert.ok(at >= t0 && at <= t1, `${at} is the run's instant`);
+  assert.equal(json(MR_FILE(p)).keep, 1);
+  const cleared = await configure(p, { set: ["merge_record_since=-"] });
+  assert.equal(cleared.r.code, 0);
+  assert.deepEqual(json(MR_FILE(p)), { keep: 1 }, "the key is gone");
+  assert.match(cleared.text.replace(/\s+/g, " "), /doctor no longer asks done stories for a merge record/);
+  const before = tree(p.proj, p.vault);
+  const none = await configure(p, { set: ["merge_record_since=-"] });
+  assert.match(none.text, /Nothing to change/, "clearing an absent key");
+  assert.deepEqual(tree(p.proj, p.vault), before);
+  // resolveSets takes the run's instant as given.
+  const f = readFacts(p.proj, { home: p.home, env: {}, root: ROOT });
+  assert.deepEqual(resolveSets(f, ["merge_record_since=now"], { instant: "2026-12-07T09:29:15.832Z" }).changes, [
+    { key: "merge_record_since", writer: "vault", value: "2026-12-07T09:29:15.832Z" },
+  ]);
+});
+
+// [merge-record-check#2] [configure#11]
+test("configure merge_record_since: yesterday, 2026-02-30, 2026-12-7, and language=ru beside merge_record_since=soon each exit 2 naming the set, and nothing is written (failure)", async () => {
+  const p = project({ vaultCfg: JSON.stringify({ spec_policy: "optional" }) });
+  const before = tree(p.proj, p.vault);
+  for (const set of [
+    ["merge_record_since=yesterday"],
+    ["merge_record_since=2026-02-30"],
+    ["merge_record_since=2026-12-7"],
+    ["merge_record_since="],
+    ["language=ru", "merge_record_since=soon"],
+  ]) {
+    const { r } = await configure(p, { set });
+    assert.equal(r.code, 2, set.join(" "));
+    const got = set[set.length - 1].split("=")[1] || "nothing";
+    assert.equal(
+      r.usage,
+      `merge_record_since takes a date as YYYY-MM-DD, now, or - to remove it, got ${got}`,
+      set.join(" "),
+    );
+  }
+  assert.deepEqual(tree(p.proj, p.vault), before, "the binding and the vault config are byte-identical");
+  // A binding that names no vault: usage too.
+  const nv = project();
+  writeBinding(nv.proj, { layout: "engineering" });
+  const { r } = await configure(nv, { set: ["merge_record_since=2026-12-07"] });
+  assert.equal(r.code, 2);
+  assert.match(r.usage, /merge_record_since lives in the vault's config, and this binding names no vault/);
+});
+
+// [merge-record-check#2] [configure#3]
+test("configure merge_record_since: a vault config without the key lists it in Policy as not set, source default, with its --set form; the menu's row names the form and has no picker (edge)", async () => {
+  const p = project({ vaultCfg: JSON.stringify({ spec_policy: "optional" }) });
+  const j = await configure(p, { json: true });
+  const row = j.r.result.settings.find((s) => s.key === "merge_record_since");
+  assert.deepEqual(row, {
+    key: "merge_record_since",
+    value: "not set",
+    source: "default",
+    file: row.file,
+    class: "changeable",
+    harness: null,
+    team: true,
+    set: "--set merge_record_since=<YYYY-MM-DD|now|->",
+  });
+  assert.ok(row.file.endsWith(".projectstore.json"), row.file);
+  // The view: in Policy, after lifecycle_gates, with its form.
+  const { text } = await configure(p);
+  const policy = text.slice(text.indexOf("Policy"));
+  assert.match(
+    policy,
+    /merge_record_since +not set +default; change it with --set merge_record_since=<YYYY-MM-DD\|now\|->/,
+  );
+  assert.ok(policy.indexOf("lifecycle_gates") < policy.indexOf("merge_record_since"));
+  // Set: the stored value, from the vault config.
+  const q = project({ vaultCfg: JSON.stringify({ merge_record_since: "2026-12-07" }) });
+  const s = settingsOf(readFacts(q.proj, { home: q.home, env: {}, root: ROOT })).find(
+    (x) => x.key === "merge_record_since",
+  );
+  assert.deepEqual([s.group, s.value, s.source], ["policy", "2026-12-07", "vault_config"]);
+  // The menu: an info row in Policy that says what it does and names the form.
+  const f = readFacts(p.proj, { home: p.home, env: {}, root: ROOT });
+  const groups = menuGroups(f, settingsOf(f), new Map());
+  const item = groups.find((g) => g.title === "Policy").items.find((i) => i.key === "merge_record_since");
+  assert.equal(item.kind, "info", "no picker");
+  const said = item.describe(item.value, false);
+  assert.match(said, /merge record/);
+  assert.match(said, /Final Summary/);
+  assert.ok(said.endsWith("Change it with --set merge_record_since=<YYYY-MM-DD|now|->."), said);
+});
