@@ -492,6 +492,7 @@ export function stopCarrierProblem(manifest) {
 // required.
 export const STATED_NULL_KEYS = Object.freeze([
   Object.freeze({ block: "runtime", key: "home_env" }),
+  Object.freeze({ block: "hooks", key: "config_file" }),
   Object.freeze({ block: "hooks", key: "root_placeholder" }),
 ]);
 

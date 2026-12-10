@@ -201,20 +201,27 @@ test("setup rule 5: hostPresence answers whether the registration's CLI is on PA
     mkdirSync(homeDir);
     assert.deepEqual(at({ PATH: "" }), { cli: null, home: homeDir, bin: name, homeDir }, `${m.id}: the home alone`);
     assert.deepEqual(at({ PATH: bin }), { cli: join(bin, name), home: homeDir, bin: name, homeDir }, `${m.id}: both`);
-    // The manifest's home variable relocates the home, and an empty one is unset.
+    // The manifest's home variable relocates the home, and an empty one is
+    // unset — for a harness that names one. A manifest with home_env null
+    // (opencode reads $XDG_CONFIG_HOME/opencode, not a branded name) has no
+    // variable to set, and keying on the null would set the literal "null".
     const moved = join(home, "relocated");
-    assert.deepEqual(
-      at({ PATH: "", [m.runtime.home_env]: moved }),
-      { cli: null, home: null, bin: name, homeDir: moved },
-      `${m.id}: the variable names a missing directory`,
-    );
-    mkdirSync(moved);
-    assert.equal(
-      at({ PATH: "", [m.runtime.home_env]: moved }).home,
-      moved,
-      `${m.id}: the variable wins over the default`,
-    );
-    assert.equal(at({ PATH: "", [m.runtime.home_env]: "" }).home, homeDir, `${m.id}: an empty variable is unset`);
+    if (m.runtime.home_env) {
+      assert.deepEqual(
+        at({ PATH: "", [m.runtime.home_env]: moved }),
+        { cli: null, home: null, bin: name, homeDir: moved },
+        `${m.id}: the variable names a missing directory`,
+      );
+      mkdirSync(moved);
+      assert.equal(
+        at({ PATH: "", [m.runtime.home_env]: moved }).home,
+        moved,
+        `${m.id}: the variable wins over the default`,
+      );
+      assert.equal(at({ PATH: "", [m.runtime.home_env]: "" }).home, homeDir, `${m.id}: an empty variable is unset`);
+    } else {
+      assert.equal(at({ PATH: "" }).homeDir, homeDir, `${m.id}: with no home variable, the default is the home`);
+    }
   }
   // A manifest that names no registration CLI looks for none.
   const bare = {

@@ -359,27 +359,32 @@ test("generation contract 1: a stated-null key carries its reason, and a bare nu
       `a shipped manifest still declares ${block}.${key} as a string`,
     );
 
-  const planted = (over) => ({
-    runtime: { home_env: "HOME_VAR" },
-    hooks: { root_placeholder: "${ROOT}" },
-    ...over,
-  });
-  assert.equal(statedNullProblem(planted({})), null, "both filled is no problem");
+  const FILLED = { runtime: { home_env: "HOME_VAR" }, hooks: { config_file: "hooks/hooks.json", root_placeholder: "${ROOT}" } }; // prettier-ignore
+  // Merged per block, not spread over it: a fixture that names one key must
+  // leave the other keys of its block filled, or it tests the wrong refusal.
+  const planted = (block, over, drop = null) => {
+    const b = { ...FILLED[block], ...over };
+    if (drop) delete b[drop];
+    return { ...FILLED, [block]: b };
+  };
+  assert.equal(statedNullProblem(planted("runtime", {})), null, "every key filled is no problem");
   assert.equal(
-    statedNullProblem(planted({ runtime: { home_env: null, home_env_reason: "reads XDG instead" } })),
+    statedNullProblem(planted("runtime", { home_env: null, home_env_reason: "reads XDG instead" })),
     null,
     "a null with its reason is a decision on the record",
   );
   const refusals = [
-    [{ runtime: { home_env: null } }, /no home_env_reason/],
-    [{ runtime: { home_env: null, home_env_reason: "" } }, /no home_env_reason/],
-    [{ runtime: {} }, /runtime\.home_env is absent/],
-    [{ runtime: { home_env: "" } }, /empty string/],
-    [{ runtime: { home_env: 7 } }, /not a string or null/],
-    [{ hooks: { root_placeholder: null } }, /no root_placeholder_reason/],
-    [{ hooks: {} }, /hooks\.root_placeholder is absent/],
+    ["runtime", { home_env: null }, /no home_env_reason/, null],
+    ["runtime", { home_env: null, home_env_reason: "" }, /no home_env_reason/, null],
+    ["runtime", {}, /runtime\.home_env is absent/, "home_env"],
+    ["runtime", { home_env: "" }, /empty string/, null],
+    ["runtime", { home_env: 7 }, /not a string or null/, null],
+    ["hooks", { root_placeholder: null }, /no root_placeholder_reason/, null],
+    ["hooks", { config_file: null }, /no config_file_reason/, null],
+    ["hooks", {}, /hooks\.root_placeholder is absent/, "root_placeholder"],
   ];
-  for (const [over, why] of refusals) assert.match(statedNullProblem(planted(over)) || "", why, JSON.stringify(over));
+  for (const [block, over, why, drop] of refusals)
+    assert.match(statedNullProblem(planted(block, over, drop)) || "", why, `${block} ${JSON.stringify(over)} -${drop}`);
   assert.match(statedNullProblem({ runtime: null }) || "", /runtime is not an object/);
 });
 
