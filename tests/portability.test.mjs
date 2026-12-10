@@ -63,10 +63,12 @@ import {
   commonBlockFiles,
   blockTargetProblem,
   pinPluginRoot,
+  statedNullProblem,
+  STATED_NULL_KEYS,
 } from "../scripts/harness.mjs";
 import { WRITE_TOOLS, isWriteTool, layoutPaths } from "../scripts/lib.mjs";
 import { modelsProblem } from "../scripts/models.mjs";
-import { checkCodexAdapter, renderCodexAdapter } from "../scripts/build-adapters.mjs";
+import { checkCodexAdapter, renderCodexAdapter, sourceVocabularyLeak } from "../scripts/build-adapters.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifests = () => [...loadHarnesses(MANIFEST_DIR).values()];
@@ -113,7 +115,7 @@ test("generation contract 1: every manifest parses strictly and declares what th
     assert.equal(typeof m.display_name, "string");
     assert.equal(typeof m.emit, "boolean");
     assert.equal(typeof m.source_layout, "boolean");
-    for (const k of ["plugin_root_env", "home_env", "home_default", "harness_dir", "overlay"]) {
+    for (const k of ["plugin_root_env", "home_default", "harness_dir", "overlay"]) {
       assert.equal(typeof m.runtime?.[k], "string", `${n}: runtime.${k}`);
     }
     // project_dir_env is `string | null`: a harness may export no project
@@ -159,8 +161,11 @@ test("generation contract 1: every manifest parses strictly and declares what th
       `${n}: tools.approval_tool must be a string or null`,
     );
     assert.ok(m.hooks && typeof m.hooks.events === "object", `${n}: hooks.events`);
-    assert.equal(typeof m.hooks.root_placeholder, "string", `${n}: hooks.root_placeholder`);
     assert.equal(typeof m.hooks.root_placeholder_literal, "boolean", `${n}: hooks.root_placeholder_literal`);
+    // runtime.home_env and hooks.root_placeholder follow project_dir_env's
+    // rule: string or null, the key always present, and a null carrying its
+    // reason. opencode fills neither (STATED_NULL_KEYS).
+    assert.equal(statedNullProblem(m), null, `${n}: ${statedNullProblem(m)}`);
     assert.ok("verified" in m, `${n}: verified (contract 16) — null or {session, date}`);
     if (m.verified !== null) {
       assert.equal(typeof m.verified.session, "string");
@@ -341,6 +346,43 @@ test("generation contract 16: the source harness is verified, so it is not exper
   assert.equal(m.output_channels.Stop.evidence, "measured");
 });
 
+// A key a harness cannot fill is null WITH its reason (contract 1, as amended
+// 2026-12-10). The pair is the whole point: every consumer reads these keys
+// null-safe, so a bare null fails nothing and explains nothing.
+test("generation contract 1: a stated-null key carries its reason, and a bare null is refused", () => {
+  assert.ok(STATED_NULL_KEYS.length >= 2, "runtime.home_env and hooks.root_placeholder at least");
+  for (const m of manifests()) assert.equal(statedNullProblem(m), null, `${m.id}: ${statedNullProblem(m)}`);
+  // One shipped manifest still fills each key, so the string form stays checked.
+  for (const { block, key } of STATED_NULL_KEYS)
+    assert.ok(
+      manifests().some((m) => typeof m[block]?.[key] === "string"),
+      `a shipped manifest still declares ${block}.${key} as a string`,
+    );
+
+  const planted = (over) => ({
+    runtime: { home_env: "HOME_VAR" },
+    hooks: { root_placeholder: "${ROOT}" },
+    ...over,
+  });
+  assert.equal(statedNullProblem(planted({})), null, "both filled is no problem");
+  assert.equal(
+    statedNullProblem(planted({ runtime: { home_env: null, home_env_reason: "reads XDG instead" } })),
+    null,
+    "a null with its reason is a decision on the record",
+  );
+  const refusals = [
+    [{ runtime: { home_env: null } }, /no home_env_reason/],
+    [{ runtime: { home_env: null, home_env_reason: "" } }, /no home_env_reason/],
+    [{ runtime: {} }, /runtime\.home_env is absent/],
+    [{ runtime: { home_env: "" } }, /empty string/],
+    [{ runtime: { home_env: 7 } }, /not a string or null/],
+    [{ hooks: { root_placeholder: null } }, /no root_placeholder_reason/],
+    [{ hooks: {} }, /hooks\.root_placeholder is absent/],
+  ];
+  for (const [over, why] of refusals) assert.match(statedNullProblem(planted(over)) || "", why, JSON.stringify(over));
+  assert.match(statedNullProblem({ runtime: null }) || "", /runtime is not an object/);
+});
+
 // The Stop carrier is our choice from what a row honours (contract 17, as
 // amended 2026-10-15): context needs additionalContext among the fields, a
 // block needs the block decision, and only a measured row may carry one.
@@ -441,14 +483,43 @@ test("Codex adapter: every command, role and passive skill is rendered determini
   assert.deepEqual([...renderCodexAdapter()], [...rendered], "the same source renders byte-identically twice");
 });
 
+// The leak check is derived from the manifests, not written out. Both halves
+// of it were wrong: the model pattern named opus, sonnet and fable and omitted
+// haiku, the fourth alias claude-code declares, and the overlay pattern was
+// `harness/codex-code.json` — the mangling for ONE target, where rewriteBody
+// produces `harness/<target>-code.json` for every target. Planted text, so a
+// renamed alias or a second target cannot quietly stop being checked.
+test("generation contract 18: the adapter's leak check is derived from every manifest's own names", () => {
+  const src = sourceHarness();
+  const statics = [...manifests()].flatMap((m) => (m.agent_translation?.models?.static || []).map((s) => s.id));
+  assert.ok(statics.length >= 4, "the source harness declares its aliases");
+  for (const id of statics)
+    assert.match(
+      sourceVocabularyLeak(`the clerk runs on ${id} today`) || "",
+      /model, environment or UI semantics/,
+      `${id}: every declared model name is caught`,
+    );
+  for (const target of emittingHarnesses()) {
+    const mangled = `harness/${src.runtime.overlay.replaceAll(src.id.split("-")[0], target.id)}.json`;
+    assert.match(sourceVocabularyLeak(`see ${mangled}`) || "", /model, environment or UI semantics/, mangled);
+  }
+  for (const word of src.ui_vocabulary)
+    assert.match(sourceVocabularyLeak(`run ${word} now`) || "", /model, environment or UI semantics/, word);
+  assert.match(sourceVocabularyLeak(`cd ${src.runtime.harness_dir}/`) || "", /source-harness vocabulary/);
+  assert.match(sourceVocabularyLeak("$ARGUMENTS") || "", /source-harness vocabulary/);
+  // A longer word that merely contains an alias is not the alias.
+  for (const text of ["the opus-like one", "opuses", "a haikuish line", "nothing of ours"])
+    assert.equal(sourceVocabularyLeak(text), null, text);
+});
+
 test("Codex command overrides are capability-aware, not token-rewritten Claude workflows", () => {
   const rendered = renderCodexAdapter();
   const get = (name) => rendered.get(`skills/projectstore-${name}/SKILL.md`);
   const joined = [...rendered.values()].join("\n");
-  assert.doesNotMatch(
-    joined,
-    /CLAUDE_CODE_|\/reload-plugins\b|\/plugin(?:\s|\b)|harness\/codex-code\.json|\b(?:opus|sonnet|fable)\b/i,
-  );
+  // The predicate the renderer itself refuses on, not a second regex beside
+  // it: the hardcoded one here listed three of claude-code's four aliases and
+  // the overlay mangling for one target.
+  assert.equal(sourceVocabularyLeak(joined), null);
   // The effort ADR, decision 8: the Codex agents skill writes models and
   // efforts through configure --set, and its roles pass the effort Codex takes.
   assert.match(get("agents"), /configure --set agents\.default=<model> --set agents\.default\.effort=<level>/);

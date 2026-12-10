@@ -473,6 +473,48 @@ export function stopCarrierProblem(manifest) {
   return null;
 }
 
+// ─── Keys a harness may be unable to fill (generation spec, contract 1, as
+// amended 2026-12-10) ───────────────────────────────────────────────────
+//
+// `runtime.project_dir_env` has always been string-or-null with its reason
+// beside it: Codex exports no project directory, and a declared null says so
+// where an absent key would only look forgotten. Two more keys need the same
+// shape, because opencode fills neither. It names no home variable — its
+// config directory is $XDG_CONFIG_HOME/opencode, read from the base-directory
+// spec, not from a branded name — and it substitutes nothing into a hook
+// command because it declares no hooks at all (the ADR "opencode lifecycle
+// surfaces ship as a plugin").
+//
+// The pair is what matters: every consumer of these keys is already null-safe
+// (harnessHome, portableRegistrationPaths, the generator's hooks step), so a
+// null alone fails nothing and tells nobody why. The reason is the only thing
+// that distinguishes a decision from an omission, and this is where it is
+// required.
+export const STATED_NULL_KEYS = Object.freeze([
+  Object.freeze({ block: "runtime", key: "home_env" }),
+  Object.freeze({ block: "hooks", key: "root_placeholder" }),
+]);
+
+// What is wrong with a manifest's stated-null keys, or null. Each must be
+// present and a string or null, and a null must carry a non-empty
+// `<key>_reason`. Shared by the manifest schema check and its fixtures, as
+// stopCarrierProblem is.
+export function statedNullProblem(manifest) {
+  for (const { block, key } of STATED_NULL_KEYS) {
+    const b = manifest?.[block];
+    if (!b || typeof b !== "object") return `${block} is not an object, so ${block}.${key} cannot be read`;
+    if (!(key in b)) return `${block}.${key} is absent (null, with a reason, when the harness has none)`;
+    const v = b[key];
+    if (v !== null && typeof v !== "string") return `${block}.${key} is ${JSON.stringify(v)}, not a string or null`;
+    if (v === "") return `${block}.${key} is the empty string; a harness with none declares null`;
+    if (v !== null) continue;
+    const reason = b[`${key}_reason`];
+    if (typeof reason !== "string" || !reason)
+      return `${block}.${key} is null with no ${key}_reason; a null with no reason reads as a forgotten key`;
+  }
+  return null;
+}
+
 // ─── The PreCompact carrier (generation spec, contract 17; skeleton spec,
 // contract 22, both as amended 2026-10-28) ─────────────────────────────
 //

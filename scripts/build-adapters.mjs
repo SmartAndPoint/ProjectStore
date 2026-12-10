@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { emittingHarnesses, sourceHarness, invocation, uiWordPatterns, hasBand } from "./harness.mjs";
+import { emittingHarnesses, sourceHarness, invocation, uiWordPatterns, hasBand, loadHarnesses } from "./harness.mjs";
 import { writeFileAtomic } from "./lib.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,6 +39,27 @@ if (TARGETS.length !== 1)
   throw new Error(`this renderer currently requires exactly one emitting harness; found ${TARGETS.length}`);
 const TARGET = TARGETS[0];
 const OUT = resolve(ROOT, TARGET.output_dir);
+
+// The source harness's MODEL vocabulary, and the one path its own overlay
+// name turns into under the body rewrite — both derived, because both were
+// written out and both were wrong. `opus|sonnet|fable` named three of the four
+// aliases claude-code declares (haiku was missing), and `harness/codex-code.json`
+// named the mangling for one target only: rewriteBody replaces the source's
+// first word with the target's id, so the source's overlay path
+// `harness/claude-code.json` leaves a rendered tree as `harness/<target>-code.json`.
+// Every manifest's statics, not only the source's: a rendered tree may not name
+// another harness's models either.
+const sourceModelNames = [
+  ...new Set(
+    [...loadHarnesses().values()].flatMap((m) =>
+      (m.agent_translation?.models?.static || []).flatMap((s) => [s.id, s.family]),
+    ),
+  ),
+]
+  .filter((x) => typeof x === "string" && x)
+  .sort();
+const SOURCE_MODEL = new RegExp(`(?<![\\w-])(?:${sourceModelNames.map(escapeRe).join("|")})(?![\\w-])`, "i");
+const SOURCE_OVERLAY_MANGLED = `harness/${SOURCE.runtime.overlay.replaceAll(SOURCE.id.split("-")[0], TARGET.id)}.json`;
 
 const read = (p) => readFileSync(p, "utf8");
 const json = (p) => JSON.parse(read(p));
@@ -324,6 +345,35 @@ export function renderHooks(manifest, root = ROOT) {
   return [join("hooks", "hooks.json"), text];
 }
 
+// What of the source harness's vocabulary a rendered file still carries, as
+// the class of leak, or null. A named predicate rather than two conditions
+// inline, so a test can plant the text each class is meant to catch — the
+// derivations above were both wrong for years and nothing said so.
+export function sourceVocabularyLeak(text) {
+  const sourceTokens = [
+    SOURCE.runtime.plugin_root_env,
+    SOURCE.runtime.project_dir_env,
+    SOURCE.display_name,
+    SOURCE.runtime.harness_dir + "/",
+  ].filter(Boolean);
+  const sourceAgentEnvs = (SOURCE.runtime.agent_overrides || []).map((row) => row.env).filter(Boolean);
+  if (
+    sourceTokens.some((token) => text.includes(token)) ||
+    sourceAgentEnvs.some((token) => text.includes(token)) ||
+    text.includes(SOURCE_COMMAND_PREFIX) ||
+    new RegExp(SOURCE_ROLE.source).test(text) ||
+    /\$ARGUMENTS/.test(text)
+  )
+    return "source-harness vocabulary";
+  if (
+    SOURCE_UI.some(({ re }) => new RegExp(re.source).test(text)) ||
+    text.includes(SOURCE_OVERLAY_MANGLED) ||
+    SOURCE_MODEL.test(text)
+  )
+    return "source-harness model, environment or UI semantics";
+  return null;
+}
+
 export function renderCodexAdapter(root = ROOT) {
   const manifest = json(join(root, "harnesses", `${TARGET.id}.json`));
   if (!manifest.emit || !manifest.output_dir)
@@ -345,28 +395,8 @@ export function renderCodexAdapter(root = ROOT) {
     out.set(rel, text);
   }
   for (const [rel, text] of out) {
-    const sourceTokens = [
-      SOURCE.runtime.plugin_root_env,
-      SOURCE.runtime.project_dir_env,
-      SOURCE.display_name,
-      SOURCE.runtime.harness_dir + "/",
-    ].filter(Boolean);
-    const sourceAgentEnvs = (SOURCE.runtime.agent_overrides || []).map((row) => row.env).filter(Boolean);
-    if (
-      sourceTokens.some((token) => text.includes(token)) ||
-      sourceAgentEnvs.some((token) => text.includes(token)) ||
-      text.includes(SOURCE_COMMAND_PREFIX) ||
-      new RegExp(SOURCE_ROLE.source).test(text) ||
-      /\$ARGUMENTS/.test(text)
-    )
-      throw new Error(`${rel}: source-harness vocabulary leaked into ${TARGET.display_name} adapter`);
-    if (
-      SOURCE_UI.some(({ re }) => new RegExp(re.source).test(text)) ||
-      /harness\/codex-code\.json|\b(?:opus|sonnet|fable)\b/i.test(text)
-    )
-      throw new Error(
-        `${rel}: source-harness model, environment or UI semantics leaked into ${TARGET.display_name} adapter`,
-      );
+    const leak = sourceVocabularyLeak(text);
+    if (leak) throw new Error(`${rel}: ${leak} leaked into ${TARGET.display_name} adapter`);
   }
   return out;
 }
