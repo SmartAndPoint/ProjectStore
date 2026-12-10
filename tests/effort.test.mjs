@@ -32,7 +32,7 @@ import { createMenu, renderMenu } from "../scripts/menu.mjs";
 import { checkOverlays, checkEnvEffort } from "../scripts/doctor.mjs";
 import { ALT_OFF, PLAIN } from "../scripts/term.mjs";
 import { run } from "../scripts/cli.mjs";
-import { renderCodexAdapter } from "../scripts/build-adapters.mjs";
+import { renderAdapter } from "../scripts/build-adapters.mjs";
 import { SHELLS, SHELLS_DIR } from "../packaging/shells.mjs";
 import { writeBinding } from "./fixtures/vault.mjs";
 
@@ -613,7 +613,7 @@ test("effort AC: every text that spawns an agent passes the resolved effort; no 
   // must find the agents command on both harnesses.
   const description = (text) => /^description: (.*)$/m.exec(text)?.[1] || "";
   assert.match(description(read(join(ROOT, "commands", "agents.md"))), /effort/, "the agents command names effort");
-  const rendered = renderCodexAdapter();
+  const rendered = renderAdapter(loadHarness("codex"));
   assert.match(
     description(rendered.get("skills/projectstore-agents/SKILL.md")),
     /efforts/,

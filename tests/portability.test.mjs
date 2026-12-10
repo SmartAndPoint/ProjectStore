@@ -68,7 +68,7 @@ import {
 } from "../scripts/harness.mjs";
 import { WRITE_TOOLS, isWriteTool, layoutPaths } from "../scripts/lib.mjs";
 import { modelsProblem } from "../scripts/models.mjs";
-import { checkCodexAdapter, renderCodexAdapter, sourceVocabularyLeak } from "../scripts/build-adapters.mjs";
+import { checkAdapters, renderAdapter, sourceVocabularyLeak } from "../scripts/build-adapters.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifests = () => [...loadHarnesses(MANIFEST_DIR).values()];
@@ -326,13 +326,12 @@ test("generation contract 2: exactly one manifest is the source layout, while th
   assert.deepEqual(m.rewrites, []);
   assert.equal(sourceHarness().id, m.id);
   const emitting = emittingHarnesses();
-  assert.equal(emitting.length, 1);
-  assert.equal(emitting[0].source_layout, false);
-  assert.equal(emitting[0].output_dir, `adapters/${emitting[0].id}`);
-  assert.ok(
-    readdirSync(join(ROOT, emitting[0].output_dir)).length > 0,
-    "the emitted tree is committed, not only declared",
-  );
+  assert.ok(emitting.length >= 1, "at least one manifest emits a committed adapter");
+  for (const t of emitting) {
+    assert.equal(t.source_layout, false, `${t.id}: an emitting manifest is not the source layout`);
+    assert.equal(t.output_dir, `adapters/${t.id}`);
+    assert.ok(readdirSync(join(ROOT, t.output_dir)).length > 0, `${t.id}: the emitted tree is committed, not declared`);
+  }
 });
 
 test("generation contract 16: the source harness is verified, so it is not experimental", () => {
@@ -447,45 +446,64 @@ test("generation contract 17 (amended 2026-10-28): PreCompact's carrier sits onl
   assert.equal(preCompactCarrierProblem(withRow({ ...measured, evidence: "documented", carrier: null })), null);
 });
 
-test("Codex adapter: every command, role and passive skill is rendered deterministically under the projectstore namespace", () => {
-  const rendered = renderCodexAdapter();
-  const skillPaths = [...rendered.keys()].filter((p) => p.endsWith("/SKILL.md"));
+test("every emitting adapter renders every command, role and passive skill deterministically under its own namespace", () => {
   const commandCount = readdirSync(join(ROOT, "commands")).filter((n) => n.endsWith(".md")).length;
   const roleCount = readdirSync(join(ROOT, "agents")).filter((n) => n.endsWith(".md")).length;
-  const passiveCount = readdirSync(join(ROOT, "skills"), { withFileTypes: true }).filter(
-    (e) => e.isDirectory() && e.name.startsWith("projectstore-"),
-  ).length;
-  assert.equal(skillPaths.length, commandCount + roleCount + passiveCount);
-  assert.ok(skillPaths.every((p) => /^skills\/projectstore-[^/]+\/SKILL\.md$/.test(p)));
-  for (const path of skillPaths) {
-    assert.doesNotMatch(
-      rendered.get(path),
-      /\$ARGUMENTS|\/projectstore:/,
-      `${path}: host-substituted source command vocabulary must not survive rendering`,
+  let total = 0;
+  for (const target of emittingHarnesses()) {
+    const rendered = renderAdapter(target);
+    total += rendered.size;
+    // The namespace is the target's own (rendered_name), not the literal: a
+    // harness that renames its skills renames the directories with them.
+    const namespace = target.surfaces.commands.rendered_name.split("<name>")[0];
+    const skillPaths = [...rendered.keys()].filter((p) => p.endsWith("/SKILL.md"));
+    const passiveCount = readdirSync(join(ROOT, "skills"), { withFileTypes: true }).filter(
+      (e) => e.isDirectory() && e.name.startsWith(namespace),
+    ).length;
+    assert.equal(skillPaths.length, commandCount + roleCount + passiveCount, `${target.id}: one skill per source file`);
+    assert.ok(
+      skillPaths.every((p) => new RegExp(`^skills/${namespace}[^/]+/SKILL\\.md$`).test(p)),
+      `${target.id}: every rendered skill sits under ${namespace}`,
     );
-    assert.match(
-      rendered.get(path),
-      /export `PROJECTSTORE_CORE_ROOT`.*own shell statement/s,
-      `${path}: runtime setup must forbid the shell-scoping trap seen in a fresh Codex session`,
-    );
+    for (const path of skillPaths) {
+      assert.doesNotMatch(
+        rendered.get(path),
+        /\$ARGUMENTS|\/projectstore:/,
+        `${target.id} ${path}: host-substituted source command vocabulary must not survive rendering`,
+      );
+      assert.match(
+        rendered.get(path),
+        /export `PROJECTSTORE_CORE_ROOT`.*own shell statement/s,
+        `${target.id} ${path}: runtime setup must forbid the shell-scoping trap seen in a fresh host session`,
+      );
+    }
+    for (const path of skillPaths.filter((p) =>
+      new RegExp(`${namespace}(?:critic|planner|reviewer|clerk|librarian|archaeologist)`).test(p),
+    )) {
+      assert.doesNotMatch(
+        rendered.get(path).split("---")[1],
+        /\b(?:Opus|Sonnet)\b|[a-z]+-effort/,
+        `${target.id} ${path}: source-harness model branding must not leak into discovery text`,
+      );
+    }
+    // A hooks tree exists exactly when the manifest names a hooks config file,
+    // and every command in it is rooted at that harness's own placeholder.
+    if (typeof target.hooks.config_file === "string") {
+      const hooks = JSON.parse(rendered.get("hooks/hooks.json"));
+      const prefix = `node "${target.hooks.root_placeholder}/node_modules/projectstore/`;
+      assert.ok(
+        hooks.hooks.SessionStart[0].hooks.every((h) => h.command.startsWith(prefix)),
+        `${target.id}: every SessionStart command is rooted at ${prefix}`,
+      );
+    } else {
+      assert.ok(
+        ![...rendered.keys()].some((p) => p.startsWith("hooks/")),
+        `${target.id}: no hooks file, no hooks tree`,
+      );
+    }
+    assert.deepEqual([...renderAdapter(target)], [...rendered], `${target.id}: the same source renders twice alike`);
   }
-  for (const path of skillPaths.filter((p) =>
-    /projectstore-(?:critic|planner|reviewer|clerk|librarian|archaeologist)/.test(p),
-  )) {
-    assert.doesNotMatch(
-      rendered.get(path).split("---")[1],
-      /\b(?:Opus|Sonnet)\b|[a-z]+-effort/,
-      `${path}: source-harness model branding must not leak into Codex discovery text`,
-    );
-  }
-  const hooks = JSON.parse(rendered.get("hooks/hooks.json"));
-  assert.ok(
-    hooks.hooks.SessionStart[0].hooks.every((h) =>
-      h.command.startsWith('node "${PLUGIN_ROOT}/node_modules/projectstore/'),
-    ),
-  );
-  assert.deepEqual(checkCodexAdapter(), { ok: true, count: rendered.size, missing: [], unexpected: [], drift: [] });
-  assert.deepEqual([...renderCodexAdapter()], [...rendered], "the same source renders byte-identically twice");
+  assert.deepEqual(checkAdapters(), { ok: true, count: total, missing: [], unexpected: [], drift: [] });
 });
 
 // The leak check is derived from the manifests, not written out. Both halves
@@ -517,8 +535,26 @@ test("generation contract 18: the adapter's leak check is derived from every man
     assert.equal(sourceVocabularyLeak(text), null, text);
 });
 
-test("Codex command overrides are capability-aware, not token-rewritten Claude workflows", () => {
-  const rendered = renderCodexAdapter();
+test("a manifest's command overrides are capability-aware, not token-rewritten Claude workflows", () => {
+  // The overridden text is the manifest's (command_overrides), so what is
+  // asserted here is that an overridden verb renders from it and not from the
+  // source body — the verbs below describe mechanisms the source assumes and
+  // the target does not have.
+  for (const target of emittingHarnesses()) {
+    const tree = renderAdapter(target);
+    const namespace = target.surfaces.commands.rendered_name.split("<name>")[0];
+    for (const [verb, override] of Object.entries(target.command_overrides || {})) {
+      if (verb.startsWith("_")) continue;
+      const text = tree.get(`skills/${namespace}${verb}/SKILL.md`);
+      assert.ok(text, `${target.id}: command_overrides names ${verb}, which renders no skill`);
+      assert.ok(
+        text.includes(override.body.split("\n")[0].trim()),
+        `${target.id} ${verb}: the rendered skill carries the manifest's body, not the source workflow`,
+      );
+    }
+  }
+  const codex = manifests().find((m) => m.id === "codex");
+  const rendered = renderAdapter(codex);
   const get = (name) => rendered.get(`skills/projectstore-${name}/SKILL.md`);
   const joined = [...rendered.values()].join("\n");
   // The predicate the renderer itself refuses on, not a second regex beside

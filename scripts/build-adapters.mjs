@@ -34,19 +34,14 @@ const SOURCE_ROLE = new RegExp(
   `(?<![\\w/$:-])${escapeRe(SOURCE.surfaces.agents.invocation.split("<name>")[0])}(${SOURCE_ROLES.map(escapeRe).join("|")})(?![\\w-])`,
   "g",
 );
-const TARGETS = emittingHarnesses();
-if (TARGETS.length !== 1)
-  throw new Error(`this renderer currently requires exactly one emitting harness; found ${TARGETS.length}`);
-const TARGET = TARGETS[0];
-const OUT = resolve(ROOT, TARGET.output_dir);
-
-// The source harness's MODEL vocabulary, and the one path its own overlay
-// name turns into under the body rewrite — both derived, because both were
-// written out and both were wrong. `opus|sonnet|fable` named three of the four
-// aliases claude-code declares (haiku was missing), and `harness/codex-code.json`
+// The source harness's MODEL vocabulary, and the paths its own overlay name
+// turns into under the body rewrite — both derived, because both were written
+// out and both were wrong. `opus|sonnet|fable` named three of the four aliases
+// claude-code declares (haiku was missing), and `harness/codex-code.json`
 // named the mangling for one target only: rewriteBody replaces the source's
 // first word with the target's id, so the source's overlay path
-// `harness/claude-code.json` leaves a rendered tree as `harness/<target>-code.json`.
+// `harness/claude-code.json` leaves a rendered tree as `harness/<target>-code.json`
+// — one path per emitting harness, not one path.
 // Every manifest's statics, not only the source's: a rendered tree may not name
 // another harness's models either.
 const sourceModelNames = [
@@ -59,7 +54,9 @@ const sourceModelNames = [
   .filter((x) => typeof x === "string" && x)
   .sort();
 const SOURCE_MODEL = new RegExp(`(?<![\\w-])(?:${sourceModelNames.map(escapeRe).join("|")})(?![\\w-])`, "i");
-const SOURCE_OVERLAY_MANGLED = `harness/${SOURCE.runtime.overlay.replaceAll(SOURCE.id.split("-")[0], TARGET.id)}.json`;
+const SOURCE_OVERLAY_MANGLED = emittingHarnesses().map(
+  (target) => `harness/${SOURCE.runtime.overlay.replaceAll(SOURCE.id.split("-")[0], target.id)}.json`,
+);
 
 const read = (p) => readFileSync(p, "utf8");
 const json = (p) => JSON.parse(read(p));
@@ -92,7 +89,7 @@ function runtimePreamble() {
   return `## Runtime path\n\nResolve paths from this skill's own directory, never from the checkout or a\nremembered cache path. The plugin root is two directories above this SKILL.md;\nthe bundled core is \`<plugin-root>/node_modules/projectstore\`. Before running\nany ProjectStore command, export \`PROJECTSTORE_CORE_ROOT\` to that bundled-core\npath in its own shell statement, then use \`node "\${PROJECTSTORE_CORE_ROOT}/…"\`.\nDo not prefix the command with the assignment: a shell expands the quoted path\nbefore that inline assignment takes effect. If the bundled core is missing, stop\nand report a broken plugin install; do not fetch a different version from npm.\n\n## User arguments\n\nThe source command's host-substituted argument token is rendered here as\n\`<user-arguments>\` (or \`<user-arguments-without-fix>\`). Before executing a\nshown command, replace that token with the actual arguments from the user's\nrequest and shell-quote values safely. Never pass the angle-bracket token\nliterally and never treat it as a shell variable.\n`;
 }
 
-function rewriteBody(body) {
+function rewriteBody(target, body) {
   const variable = (name) => "${" + name + "}";
   const sourceRoot = variable(SOURCE.runtime.plugin_root_env);
   const sourceProject = SOURCE.runtime.project_dir_env ? variable(SOURCE.runtime.project_dir_env) : null;
@@ -102,214 +99,91 @@ function rewriteBody(body) {
     .replaceAll("$ARGUMENTS", "<user-arguments>")
     .replaceAll(sourceRoot, "${PROJECTSTORE_CORE_ROOT}")
     .replaceAll(sourceProject || "<no-project-variable>", "$PWD")
-    .replaceAll(`--harness ${SOURCE.id}`, `--harness ${TARGET.id}`)
-    .replaceAll(SOURCE.display_name, TARGET.display_name)
-    .replaceAll(SOURCE.display_name.split(" ")[0], TARGET.display_name)
-    .replaceAll(sourceWord, TARGET.id)
-    .replaceAll(SOURCE.surfaces.agents_block.reads_natively, TARGET.surfaces.agents_block.reads_natively)
-    .replaceAll(SOURCE.runtime.harness_dir + "/", TARGET.runtime.harness_dir + "/")
-    .replace(SOURCE_COMMAND, (_, name) => invocation(TARGET, name, { kind: "commands" }))
-    .replace(SOURCE_ROLE, (_, name) => invocation(TARGET, name, { kind: "agents" }))
+    .replaceAll(`--harness ${SOURCE.id}`, `--harness ${target.id}`)
+    .replaceAll(SOURCE.display_name, target.display_name)
+    .replaceAll(SOURCE.display_name.split(" ")[0], target.display_name)
+    .replaceAll(sourceWord, target.id)
+    .replaceAll(SOURCE.surfaces.agents_block.reads_natively, target.surfaces.agents_block.reads_natively)
+    .replaceAll(SOURCE.runtime.harness_dir + "/", target.runtime.harness_dir + "/")
+    .replace(SOURCE_COMMAND, (_, name) => invocation(target, name, { kind: "commands" }))
+    .replace(SOURCE_ROLE, (_, name) => invocation(target, name, { kind: "agents" }))
     .replaceAll("AskUserQuestion", "the harness's user-input mechanism")
     .replaceAll("Read tool", "file-reading tool")
     .replaceAll("Write tool", "file-writing tool")
     .replaceAll("Edit tools", "file-editing tools");
 }
 
-function skill(name, description, body, { runtime = true } = {}) {
-  return `---\nname: ${name}\ndescription: ${yamlString(rewriteBody(description))}\n---\n\n${runtime ? runtimePreamble() + "\n" : ""}${rewriteBody(body).trim()}\n`;
+function skill(target, name, description, body, { runtime = true } = {}) {
+  return `---\nname: ${name}\ndescription: ${yamlString(rewriteBody(target, description))}\n---\n\n${runtime ? runtimePreamble() + "\n" : ""}${rewriteBody(target, body).trim()}\n`;
 }
 
-const COMMAND_OVERRIDES = {
-  agents: {
-    description:
-      "Register or remove ProjectStore's shared agents block, inspect its Codex model overlay, or configure per-role models and efforts. Arguments: <register | unregister | status | configure>.",
-    body: `You are managing ProjectStore's Codex agent integration. Require a bound project.
-
-## register / unregister
-
-Preview the requested change with \`plan --harness codex --surface agents_block
---project "$PWD"\` and ask for explicit approval. On approval, run the core's
-\`install\` or \`uninstall\` verb with \`--harness codex --surface agents_block
---project "$PWD" --json\` — \`--json\` never waits on a terminal's question — and
-report the envelope's result. Never edit the managed block by hand.
-
-## status
-
-Run \`plan --json --harness codex --surface agents_block --project "$PWD"\`,
-then \`agents show --json --project "$PWD"\`. Report the block state and each
-role's resolved model and effort, each with its source. The active overlay path
-returned by the core is authoritative.
-
-## configure
-
-Ask for a default model and optional per-role model ids, then a default effort
-and optional per-role efforts. Use actual Codex model ids and levels supplied by
-the user or visible in the current host; do not translate model names from
-another harness. Preview the exact argv, ask for approval, then run
-\`configure --set agents.default=<model> --set agents.default.effort=<level>
-[--set agents.<role>=<model>] [--set agents.<role>.effort=<level>] ... --harness
-codex --project "$PWD"\`, after the same command with \`--dry-run\` showed its
-plan. \`-\` as a value clears one. The core is the only writer; a level the
-role's model does not list is written with a note in the plan. A configured
-model and effort are consumed by the role-orchestration skills on their next
-spawn; no restart is needed.`,
-  },
-  bind: {
-    description:
-      "Bind this project to an existing ProjectStore vault, or initialize and bind a new vault, using the harness-neutral core. Arguments: [vault-path] [--layout <name>] [--language <code>].",
-    body: `Bind the current project through the core; never write the binding by
-hand.
-
-1. Resolve the requested vault path, and the layout and language when the
-   request passes \`--layout <name>\` or \`--language <code>\`. If the vault
-   exists and holds files, use \`bind\`. If it exists and is empty, use
-   \`init\`. If it is missing, use \`init\` when the user asks to create it.
-   \`init\` creates the whole vault: the directory (unless it is there and
-   empty), its git repository with no commit, and the layout's folders and
-   READMEs. Ask for layout and language only when the request has not
-   supplied them.
-2. Show the resolved project, vault, verb, layout and language. Ask for explicit
-   approval. Naming the vault is the core's non-interactive confirmation.
-3. Run \`node "\${PROJECTSTORE_CORE_ROOT}/bin/projectstore.mjs" <bind|init>
-   "<vault-path>" --layout <layout> --language <language> --project "$PWD"
-   --json\` and report the result. Use \`--rebind\` only when the user explicitly
-   approved replacing an existing binding. If the result carries
-   \`git.failed\` or \`scaffold.failed\`, the binding is written; relay the
-   remedy and continue.
-4. Run \`status --json\` to verify the stored path and policies. After
-   \`bind\` (an \`init\` vault is already scaffolded), run \`scaffold --json
-   --project "$PWD"\` and offer \`$projectstore-scaffold\` only when a row
-   reads \`create\`.
-
-Codex plugin updates are the core's \`upgrade\` with \`--harness codex\`, which
-the person runs from a terminal in this project; this skill never sends the
-user to another harness's plugin UI.
-Codex has no ProjectStore status-line surface, so binding does not offer or
-write one. Model choices, when requested, go through
-\`$projectstore-agents configure\` and the Codex overlay.`,
-  },
-  doctor: {
-    description:
-      "Diagnose the ProjectStore install and vault through the harness-neutral doctor; fixes remain previewed and approval-gated. Arguments: [--install | --vault] [--fix].",
-    body: `Run the deterministic doctor through the bundled core with the user's
-arguments and \`--json\`. Summarize every finding without re-deriving it.
-
-When \`--fix\` is absent, remain read-only. When it is present, separate fixes
-by owner: derived vault views use \`$projectstore-reconcile\`; Codex plugin or
-agents-block drift uses the core's \`upgrade --harness codex\` path. Preview
-each mutation with \`plan --harness codex\` and ask for explicit approval before
-running it; then run \`upgrade --harness codex --json\`, whose envelope is the
-result — \`--json\` never waits on a terminal's question. Unsupported
-surfaces remain unsupported; do not create host configuration by hand. Never
-claim a fix after a non-zero exit.`,
-  },
-  bar: {
-    description:
-      "Explain ProjectStore band availability for Codex. This surface is unsupported and the skill never writes configuration. Arguments: on | off | status | epic [<ID>].",
-    body: `ProjectStore's band above the prompt is not supported by the Codex
-harness: Codex has no surface that draws above the prompt and no module
-runtime to draw it. Do not run the band verb's writes and do not edit project
-or host configuration. Report the surface as unsupported. For project state
-use \`$projectstore-status\`.`,
-  },
-  statusline: {
-    description:
-      "Explain ProjectStore status-line availability for Codex. This surface is unsupported and the skill never writes configuration. Arguments: on | off | status.",
-    body: `ProjectStore's status-line surface is not supported by the Codex
-harness. Do not run install or uninstall for \`--surface statusline\`, and do
-not edit project or host configuration. Report the surface as unsupported.
-For project state use \`$projectstore-status\`; for a compact live view use the
-Codex application's own task and terminal UI.`,
-  },
-};
-
 // The rendered skills' namespace: the part of rendered_name before the name.
-const NAMESPACE = (TARGET.surfaces?.commands?.rendered_name || "").split("<name>")[0];
+const namespaceOf = (target) => (target.surfaces?.commands?.rendered_name || "").split("<name>")[0];
 
 // A command or role becomes the skill its manifest names (rendered_name), the
 // same name every message calls it by (generation spec, contract 18).
-const renderedName = (kind, name) => {
-  const tpl = TARGET.surfaces?.[kind]?.rendered_name;
-  if (!tpl) throw new Error(`${TARGET.id}: surfaces.${kind}.rendered_name is required to render ${kind} as skills`);
+const renderedName = (target, kind, name) => {
+  const tpl = target.surfaces?.[kind]?.rendered_name;
+  if (!tpl) throw new Error(`${target.id}: surfaces.${kind}.rendered_name is required to render ${kind} as skills`);
   return tpl.split("<name>").join(name);
 };
 
-function renderCommand(file) {
+function renderCommand(target, file) {
   const { data, body } = frontmatter(read(file), file);
   const verb = file.split("/").pop().replace(/\.md$/, "");
-  const name = renderedName("commands", verb);
-  const override = COMMAND_OVERRIDES[verb];
-  if (override) return [join("skills", name, "SKILL.md"), skill(name, override.description, override.body)];
+  const name = renderedName(target, "commands", verb);
+  // A verb the manifest overrides describes mechanisms the source workflow
+  // assumes and this harness does not have, so its text is the manifest's, not
+  // a token rewrite of the source body.
+  const override = (target.command_overrides || {})[verb];
+  if (override) return [join("skills", name, "SKILL.md"), skill(target, name, override.description, override.body)];
   const hint = data["argument-hint"] ? ` Arguments: ${data["argument-hint"]}.` : "";
   return [
     join("skills", name, "SKILL.md"),
-    skill(name, `${data.description || `Run the ProjectStore ${verb} workflow.`}${hint}`, body),
+    skill(target, name, `${data.description || `Run the ProjectStore ${verb} workflow.`}${hint}`, body),
   ];
 }
 
-function renderPassive(file) {
+function renderPassive(target, file) {
   const { data, body } = frontmatter(read(file), file);
   const dir = file.split("/").at(-2);
   const name = data.name || dir;
-  if (!name.startsWith(NAMESPACE)) throw new Error(`${relative(ROOT, file)}: skill name must be ${NAMESPACE}*`);
-  return [join("skills", name, "SKILL.md"), skill(name, data.description || name, body)];
+  const namespace = namespaceOf(target);
+  if (!name.startsWith(namespace)) throw new Error(`${relative(ROOT, file)}: skill name must be ${namespace}*`);
+  return [join("skills", name, "SKILL.md"), skill(target, name, data.description || name, body)];
 }
 
 // The spawn's effort parameter is the target manifest's vocabulary: a
 // manifest without it cannot render a role that passes one, and says so
 // rather than guessing a name (as the clerk pin refuses a literal model).
-function effortParam() {
-  const p = TARGET.agent_translation?.effort?.spawn_param;
+function effortParam(target) {
+  const p = target.agent_translation?.effort?.spawn_param;
   if (!p)
     throw new Error(
-      `${TARGET.id}: agent_translation.effort.spawn_param is missing; a role skill cannot name the effort`,
+      `${target.id}: agent_translation.effort.spawn_param is missing; a role skill cannot name the effort`,
     );
   return p;
 }
 
-function renderRole(file) {
+function renderRole(target, file) {
   const { data, body } = frontmatter(read(file), file);
   const role = file.split("/").pop().replace(/\.md$/, "");
-  const name = renderedName("agents", role);
-  // The spawn sentences name the fields and the value, verbatim: "if the
-  // result names a model, pass that model" let a parent read "that model" as
-  // its own, and pass it in 2 of 3 runs (the story "Codex role skills pass the
-  // model the core names, verbatim", PS-HARNESS). No example slug: the failure
-  // is a substituted model name, and an example is one more name to copy.
-  const orchestration = `## Codex orchestration
-
-This is a role-orchestration skill, not a native agent registration. Resolve the
-role's model and effort by running:
-
-\`\`\`bash
-node "\${PROJECTSTORE_CORE_ROOT}/bin/projectstore.mjs" agents model ${role} --json --project "$PWD"
-\`\`\`
-
-Spawn a collaboration agent for the bounded task. Its model and effort are the
-two fields that command printed, \`result.model\` and \`result.effort\`, passed
-verbatim:
-
-- If \`result.model\` is a string, pass \`result.model\` exactly as \`model\`: the
-  string the command printed, even when it names the model you are running
-  on. Never substitute your own model for it. Use an empty or bounded context
-  fork.
-- If \`result.model\` is \`null\`, pass no model at all, not even your own; the
-  agent inherits the current model.
-- If \`result.effort\` is a string, pass it as \`${effortParam()}\`, verbatim,
-  with or without a model. If \`result.effort\` is \`null\`, pass none.
-
-Give the spawned agent the role contract below and the exact artifact/diff it
-must inspect. Wait for its final result.
-
-## Role contract
-
-`;
-  const description = (data.description || `Run the ProjectStore ${role} role in a fresh collaboration agent.`).replace(
+  const name = renderedName(target, "agents", role);
+  // How this harness spawns a bounded child, and how it passes the model and
+  // effort the core resolved, is the manifest's prose (agent_translation.
+  // orchestration) — the renderer only fills the role and the effort
+  // parameter, and refuses a manifest that declares neither.
+  const template = target.agent_translation?.orchestration;
+  if (typeof template !== "string")
+    throw new Error(`${target.id}: agent_translation.orchestration is required to render a role as a skill`);
+  const orchestration = template.replaceAll("{role}", role).replaceAll("{effort_param}", effortParam(target));
+  // The fallback names no spawn mechanism: "a fresh collaboration agent" was
+  // one harness's word for it, in a renderer that carries no harness prose.
+  const description = (data.description || `Run the ProjectStore ${role} role in a fresh agent.`).replace(
     /^(?:Opus|Sonnet) \([a-z]+-effort\)\s+/,
     "",
   );
-  return [join("skills", name, "SKILL.md"), skill(name, description, orchestration + body)];
+  return [join("skills", name, "SKILL.md"), skill(target, name, description, orchestration + body)];
 }
 
 export function renderHooks(manifest, root = ROOT) {
@@ -367,38 +241,52 @@ export function sourceVocabularyLeak(text) {
     return "source-harness vocabulary";
   if (
     SOURCE_UI.some(({ re }) => new RegExp(re.source).test(text)) ||
-    text.includes(SOURCE_OVERLAY_MANGLED) ||
+    SOURCE_OVERLAY_MANGLED.some((path) => text.includes(path)) ||
     SOURCE_MODEL.test(text)
   )
     return "source-harness model, environment or UI semantics";
   return null;
 }
 
-export function renderCodexAdapter(root = ROOT) {
-  const manifest = json(join(root, "harnesses", `${TARGET.id}.json`));
+// One emitting harness's tree, keyed by path relative to its output_dir.
+export function renderAdapter(manifest, root = ROOT) {
   if (!manifest.emit || !manifest.output_dir)
-    throw new Error(`${TARGET.id} must declare an output_dir when emit is true`);
+    throw new Error(`${manifest.id} must declare an output_dir when emit is true`);
+  const outRoot = resolve(root, manifest.output_dir);
+  const namespace = namespaceOf(manifest);
   const rows = [
-    ...files(join(root, "commands")).map(renderCommand),
-    ...files(join(root, "agents")).map(renderRole),
+    ...files(join(root, "commands")).map((f) => renderCommand(manifest, f)),
+    ...files(join(root, "agents")).map((f) => renderRole(manifest, f)),
     ...readdirSync(join(root, "skills"), { withFileTypes: true })
-      .filter((e) => e.isDirectory() && e.name.startsWith(NAMESPACE))
+      .filter((e) => e.isDirectory() && e.name.startsWith(namespace))
       .sort((a, b) => a.name.localeCompare(b.name))
-      .map((e) => renderPassive(join(root, "skills", e.name, "SKILL.md"))),
-    renderHooks(manifest, root),
+      .map((e) => renderPassive(manifest, join(root, "skills", e.name, "SKILL.md"))),
+    // A harness whose lifecycle surfaces ship as code names no hooks config
+    // file (hooks.config_file is a stated null), so there is no tree entry to
+    // render for it.
+    ...(typeof manifest.hooks?.config_file === "string" ? [renderHooks(manifest, root)] : []),
   ];
   const out = new Map();
   for (const [rel, text] of rows) {
-    if (rel.startsWith("..") || resolve(OUT, rel).slice(0, OUT.length + 1) !== OUT + "/")
+    if (rel.startsWith("..") || resolve(outRoot, rel).slice(0, outRoot.length + 1) !== outRoot + "/")
       throw new Error(`adapter path escapes output root: ${rel}`);
     if (out.has(rel)) throw new Error(`adapter collision: ${rel}`);
     out.set(rel, text);
   }
   for (const [rel, text] of out) {
     const leak = sourceVocabularyLeak(text);
-    if (leak) throw new Error(`${rel}: ${leak} leaked into ${TARGET.display_name} adapter`);
+    if (leak) throw new Error(`${rel}: ${leak} leaked into ${manifest.display_name} adapter`);
   }
   return out;
+}
+
+// Every emitting harness's tree, in manifest order. A path a caller reports is
+// repo-relative (`<output_dir>/<rel>`), so a row names which tree it came from.
+function renderAll(root = ROOT) {
+  return emittingHarnesses(join(root, "harnesses")).map((manifest) => ({
+    manifest,
+    wanted: renderAdapter(manifest, root),
+  }));
 }
 
 function currentTree(dir) {
@@ -415,29 +303,42 @@ function currentTree(dir) {
   return out;
 }
 
-export function checkCodexAdapter(root = ROOT) {
-  const wanted = renderCodexAdapter(root);
-  const actual = currentTree(resolve(root, TARGET.output_dir));
-  const missing = [...wanted.keys()].filter((k) => !actual.has(k));
-  const unexpected = [...actual.keys()].filter((k) => !wanted.has(k));
-  const drift = [...wanted.keys()].filter((k) => actual.has(k) && actual.get(k) !== wanted.get(k));
-  return { ok: !missing.length && !unexpected.length && !drift.length, count: wanted.size, missing, unexpected, drift };
+export function checkAdapters(root = ROOT) {
+  const missing = [];
+  const unexpected = [];
+  const drift = [];
+  let count = 0;
+  for (const { manifest, wanted } of renderAll(root)) {
+    const actual = currentTree(resolve(root, manifest.output_dir));
+    const at = (rel) => join(manifest.output_dir, rel);
+    count += wanted.size;
+    for (const k of wanted.keys()) if (!actual.has(k)) missing.push(at(k));
+    for (const k of actual.keys()) if (!wanted.has(k)) unexpected.push(at(k));
+    for (const [k, text] of wanted) if (actual.has(k) && actual.get(k) !== text) drift.push(at(k));
+  }
+  return { ok: !missing.length && !unexpected.length && !drift.length, count, missing, unexpected, drift };
 }
 
-export function writeCodexAdapter(root = ROOT) {
-  const wanted = renderCodexAdapter(root);
-  const out = resolve(root, TARGET.output_dir);
-  rmSync(out, { recursive: true, force: true });
-  for (const [rel, text] of wanted) {
-    const p = join(out, rel);
-    mkdirSync(dirname(p), { recursive: true });
-    writeFileAtomic(p, text, { sweep: false });
+export function writeAdapters(root = ROOT) {
+  const trees = renderAll(root);
+  let count = 0;
+  const output = [];
+  for (const { manifest, wanted } of trees) {
+    const out = resolve(root, manifest.output_dir);
+    rmSync(out, { recursive: true, force: true });
+    for (const [rel, text] of wanted) {
+      const p = join(out, rel);
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileAtomic(p, text, { sweep: false });
+    }
+    count += wanted.size;
+    output.push(relative(root, out));
   }
-  return { ok: true, count: wanted.size, output: relative(root, out) };
+  return { ok: true, count, output };
 }
 
 function main(argv) {
-  const result = argv.includes("--write") ? writeCodexAdapter() : checkCodexAdapter();
+  const result = argv.includes("--write") ? writeAdapters() : checkAdapters();
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? 0 : 1;
 }
