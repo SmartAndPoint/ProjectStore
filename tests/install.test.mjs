@@ -202,9 +202,10 @@ test("setup rule 5: hostPresence answers whether the registration's CLI is on PA
     assert.deepEqual(at({ PATH: "" }), { cli: null, home: homeDir, bin: name, homeDir }, `${m.id}: the home alone`);
     assert.deepEqual(at({ PATH: bin }), { cli: join(bin, name), home: homeDir, bin: name, homeDir }, `${m.id}: both`);
     // The manifest's home variable relocates the home, and an empty one is
-    // unset — for a harness that names one. A manifest with home_env null
-    // (opencode reads $XDG_CONFIG_HOME/opencode, not a branded name) has no
-    // variable to set, and keying on the null would set the literal "null".
+    // unset — for a harness that names one. A manifest with home_env null has
+    // no variable to set, and keying on the null would set the literal
+    // "null". (opencode was the example here until `home_suffix` showed it
+    // does name a variable — one that names the base its home sits under.)
     const moved = join(home, "relocated");
     if (m.runtime.home_env) {
       // Where the variable names a BASE directory, the home is our folder

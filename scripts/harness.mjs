@@ -499,11 +499,18 @@ export function stopCarrierProblem(manifest) {
 // `runtime.project_dir_env` has always been string-or-null with its reason
 // beside it: Codex exports no project directory, and a declared null says so
 // where an absent key would only look forgotten. Two more keys need the same
-// shape, because opencode fills neither. It names no home variable — its
-// config directory is $XDG_CONFIG_HOME/opencode, read from the base-directory
-// spec, not from a branded name — and it substitutes nothing into a hook
-// command because it declares no hooks at all (the ADR "opencode lifecycle
-// surfaces ship as a plugin").
+// shape. `hooks.root_placeholder` and `hooks.config_file` are opencode's
+// case: it substitutes nothing into a hook command because it declares no
+// hooks at all (the ADR "opencode lifecycle surfaces ship as a plugin").
+//
+// `runtime.home_env` was added here on the same reasoning — opencode's config
+// directory is $XDG_CONFIG_HOME/opencode, which looked like "no branded home
+// variable at all". That reading was wrong and is corrected by `home_suffix`
+// (harnessHome): opencode DOES name a variable, one that names the base its
+// home sits under rather than the home itself, so it declares the variable and
+// the suffix. The key keeps its string-or-null shape — a harness may still
+// name no home variable, and the schema should not force one — but no shipped
+// manifest exercises the null today.
 //
 // The pair is what matters: every consumer of these keys is already null-safe
 // (harnessHome, portableRegistrationPaths, the generator's hooks step), so a
