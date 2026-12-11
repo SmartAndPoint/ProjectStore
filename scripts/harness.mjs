@@ -197,12 +197,19 @@ function ranked(env, dir) {
     // exports CODEX_HOME globally — the exact person this feature is for — had
     // Claude Code Bash-tool invocations detected as Codex — the wrong write-tool
     // vocabulary for the whole session.
+    // `shared` demotes a weak name too, not only a claimed one. An unbranded
+    // home variable is nobody's evidence: opencode reads $XDG_CONFIG_HOME,
+    // which is set for most of the machine, so counting it would score a weak
+    // hit for opencode in every shell that exports it — the CODEX_HOME failure
+    // above, with a far commoner variable. Declaring it in `shared_env` is how
+    // a manifest says "this name identifies nobody", generalising contract 1's
+    // "a variable two harnesses both set identifies neither".
     const claimed = [m.runtime?.plugin_root_env, m.runtime?.project_dir_env].filter(Boolean);
     const strong = claimed.filter((k) => !shared.has(k));
     const weak = [
       ...(m.runtime?.detect_env || []).filter((k) => !strong.includes(k)),
       ...claimed.filter((k) => shared.has(k)),
-      m.runtime?.home_env,
+      m.runtime?.home_env && !shared.has(m.runtime.home_env) ? m.runtime.home_env : null,
     ].filter(Boolean);
     const strongHits = strong.filter((k) => env[k]).length;
     const weakHits = [...new Set(weak)].filter((k) => env[k]).length;
@@ -318,7 +325,15 @@ export function hostPresence(manifest, { env = process.env, home = homedir() } =
 export function harnessHome(manifest, { env = process.env, home = homedir() } = {}) {
   const r = manifest?.runtime || {};
   const fromEnv = r.home_env && env ? env[r.home_env] : null;
-  return fromEnv || (home && r.home_default ? join(home, r.home_default) : null);
+  // `home_suffix` is for a harness whose variable names a BASE directory it
+  // keeps its own folder under, rather than the folder itself: opencode reads
+  // $XDG_CONFIG_HOME/opencode, measured on 2026-12-10 with
+  // `XDG_CONFIG_HOME=/tmp/x opencode debug paths` answering /tmp/x/opencode.
+  // Without it the two keys can only say "a variable" or "a fixed path under
+  // $HOME", and such a harness has to pick one and be wrong. Absent — both
+  // shipped manifests — the variable names the home outright, as before.
+  if (fromEnv) return r.home_suffix ? join(fromEnv, r.home_suffix) : fromEnv;
+  return home && r.home_default ? join(home, r.home_default) : null;
 }
 
 // The registry block of a manifest's host plugin registration, where it names

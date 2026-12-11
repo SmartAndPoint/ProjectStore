@@ -54,6 +54,7 @@ import {
   toolPaths,
   lintPatterns,
   harnessForOverlay,
+  harnessHome,
   stopCarrier,
   stopCarrierProblem,
   STOP_CARRIERS,
@@ -1385,6 +1386,97 @@ test("generation contract 1: a variable two harnesses set identifies neither (sh
     rmSync(dir, { recursive: true, force: true });
     resetManifests();
     resetDetection();
+  }
+});
+
+// The same demotion for an UNBRANDED home variable, which is the case a
+// harness that reads $XDG_CONFIG_HOME brings: the name is not another
+// harness's, it is nobody's, and most of the machine exports it. Without the
+// demotion every XDG-respecting shell scores a weak hit for that harness and
+// a project with no harness directory detects as it — the CODEX_HOME failure
+// recorded above, with a far commoner variable.
+test("generation contract 1: an unbranded home variable in shared_env identifies nobody", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ps-manifests-"));
+  const src = JSON.parse(readFileSync(join(MANIFEST_DIR, "claude-code.json"), "utf8"));
+  writeFileSync(join(dir, "claude-code.json"), JSON.stringify(src), "utf8");
+  // Sorts after claude-code.json, so a tie would answer claude-code and this
+  // test could not tell a demotion from filename order. It names XDG_CONFIG_HOME
+  // as its home variable AND declares it shared — the shape opencode needs.
+  const plugged = {
+    id: "plugged",
+    display_name: "Plugged",
+    emit: false,
+    source_layout: false,
+    runtime: {
+      detect_env: [],
+      project_dir_env: null,
+      plugin_root_env: "PLUGGED_PLUGIN_ROOT",
+      home_env: "XDG_CONFIG_HOME",
+      home_suffix: "plugged",
+      home_default: ".config/plugged",
+      harness_dir: ".plugged",
+      overlay: "plugged",
+      shared_env: ["XDG_CONFIG_HOME"],
+    },
+  };
+  writeFileSync(join(dir, "plugged.json"), JSON.stringify(plugged), "utf8");
+  const cwd = process.cwd();
+  const empty = mkdtempSync(join(tmpdir(), "ps-cwd-"));
+  try {
+    process.chdir(empty);
+    resetManifests();
+    resetDetection();
+    // XDG_CONFIG_HOME alone is no evidence for anyone, so detection falls to
+    // the source harness rather than answering "plugged".
+    assert.equal(
+      detectHarnessId({ XDG_CONFIG_HOME: "/home/u/.config" }, dir),
+      "claude-code",
+      "an unbranded home variable declared shared scores for nobody",
+    );
+    // The harness's own branded variable still identifies it strongly.
+    resetDetection();
+    assert.equal(
+      detectHarnessId({ XDG_CONFIG_HOME: "/home/u/.config", PLUGGED_PLUGIN_ROOT: "/p" }, dir),
+      "plugged",
+      "its own plugin-root variable is unaffected by the demotion",
+    );
+  } finally {
+    process.chdir(cwd);
+    rmSync(empty, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+    resetManifests();
+    resetDetection();
+  }
+});
+
+// Blocker 12: the two home keys could say "a variable" or "a fixed path under
+// $HOME", and a harness whose variable names a BASE directory it keeps its own
+// folder under could state neither. Measured 2026-12-10 on opencode v2.4.4:
+// `XDG_CONFIG_HOME=/tmp/x opencode debug paths` answers config /tmp/x/opencode.
+test("harness resolvers: home_suffix joins a base-directory variable, and absent it nothing changes", () => {
+  const withSuffix = {
+    runtime: { home_env: "XDG_CONFIG_HOME", home_suffix: "opencode", home_default: ".config/opencode" },
+  };
+  assert.equal(
+    harnessHome(withSuffix, { env: { XDG_CONFIG_HOME: "/x/cfg" }, home: "/home/u" }),
+    join("/x/cfg", "opencode"),
+    "the variable names the base, the suffix names our folder under it",
+  );
+  assert.equal(
+    harnessHome(withSuffix, { env: {}, home: "/home/u" }),
+    join("/home/u", ".config/opencode"),
+    "unset, the default under $HOME stands and the suffix is already in it",
+  );
+  // The shipped shape: a variable that names the home outright. The suffix is
+  // absent, so the value is used as given — this is what must not regress.
+  for (const m of manifests()) {
+    if (!m.runtime.home_env) continue;
+    assert.ok(!("home_suffix" in m.runtime), `${m.id}: a shipped manifest states no home_suffix`);
+    assert.equal(
+      harnessHome(m, { env: { [m.runtime.home_env]: "/named" }, home: "/home/u" }),
+      "/named",
+      `${m.id}: its variable names the home itself`,
+    );
   }
 });
 

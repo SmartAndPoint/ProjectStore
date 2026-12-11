@@ -7,6 +7,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { whichOnPath, cmpPrecedence } from "./lib.mjs";
+import { harnessHome as homeOf } from "./harness.mjs";
 
 const readJson = (path) => {
   try {
@@ -106,7 +107,10 @@ export function payloadDigest(root) {
 
 export function portableRegistrationPaths(s, { home = homedir(), projectDir, harness, env = process.env } = {}) {
   const r = harness.runtime || {};
-  const harnessHome = (r.home_env && env[r.home_env]) || join(home, r.home_default);
+  // One resolver, not two: this read used to inline `env[home_env] || join(
+  // home, home_default)`, which silently ignored `runtime.home_suffix` and so
+  // put a base-directory harness's registration in the wrong place.
+  const harnessHome = homeOf(harness, { env, home });
   const dir = join(harnessHome, ...s.dir);
   return {
     home: harnessHome,
