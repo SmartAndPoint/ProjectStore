@@ -67,6 +67,26 @@ const at = (obj, path) =>
     .filter(Boolean)
     .reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), obj);
 
+// An id path, which may be SEVERAL field paths joined by `fields.join`: the
+// spawnable name is one field on every harness measured so far, and two on
+// opencode, whose own printer writes `providerID` + "/" + `id` and whose ids
+// are not unique without the provider (measured 2026-12-10: `claude-opus-5-5`
+// exists under two providers on one install). A path that resolves to a
+// non-string drops the entry, exactly as a missing single id does — a half
+// built name is worse than none, because it would be offered and then fail at
+// spawn. A string path keeps its exact old behaviour, which is what every
+// shipped manifest uses.
+const idAt = (entry, path, join) => {
+  if (!Array.isArray(path)) return at(entry, path);
+  const parts = [];
+  for (const p of path) {
+    const v = at(entry, p);
+    if (typeof v !== "string" || !v) return undefined;
+    parts.push(v);
+  }
+  return parts.join(typeof join === "string" ? join : "/");
+};
+
 // A condition { field: value }: every named field that the entry carries
 // equals its value. A field the entry lacks does not count against it, so an
 // older answer without the field still reads.
@@ -95,7 +115,7 @@ export function entriesOf(body, fields, levelFields = null) {
   const rows = [];
   list.forEach((e, k) => {
     if (!e || typeof e !== "object") return;
-    const raw = at(e, fields.id);
+    const raw = idAt(e, fields.id, fields.join);
     const id = typeof raw === "string" ? clean(raw) : "";
     if (!id) return;
     if (!matches(e, fields.keep_when)) return;
@@ -399,6 +419,15 @@ export function modelsProblem(manifest) {
     if (!["file", "command"].includes(c?.kind)) return `a catalog's kind is ${c?.kind}`;
     if (typeof c.source !== "string" || !c.source) return `a ${c.kind} catalog names no source`;
     if (!fields.list || !fields.id) return `the ${c.source} catalog names no list or id field`;
+    // An id may be several field paths joined (opencode's `providerID` + "/" +
+    // `id`). Every part must be a non-empty string path, or the join silently
+    // produces a name no spawn accepts.
+    if (Array.isArray(fields.id)) {
+      if (!fields.id.length || fields.id.some((p) => typeof p !== "string" || !p))
+        return `the ${c.source} catalog's id list holds a part that is not a field path`;
+      if (fields.join !== undefined && typeof fields.join !== "string")
+        return `the ${c.source} catalog's join is not a string`;
+    }
     if (typeof c.reason !== "string" || !c.reason) return `the ${c.source} catalog carries no reason`;
     if (c.kind === "file" && (typeof c.path !== "string" || !c.path || c.path.split("/").includes("..")))
       return `the ${c.source} file catalog's path is not under the harness home`;
@@ -418,7 +447,15 @@ export function effortProblem(manifest) {
   if (!str(spec.spawn_param) || !str(spec.spawn_param_reason)) return "spawn_param carries no name or no reason";
   if (!EVIDENCE.includes(spec.spawn_param_evidence))
     return `spawn_param_evidence is ${spec.spawn_param_evidence}, not ${EVIDENCE.join(", ")}`;
-  if (!Array.isArray(spec.levels) || !spec.levels.length) return "levels is not a non-empty list";
+  // `levels` is the FLOOR: the levels offered for a model that names none of
+  // its own. It may be empty only beside a declared `effort.catalog`, which is
+  // a harness where every model names its own and a floor could only ever be a
+  // guess — measured on opencode 2026-12-10, where the 23 models' `variants`
+  // differ per model and no id is in all of them. With neither a floor nor a
+  // catalog there is nothing to offer, which stays a failure.
+  if (!Array.isArray(spec.levels)) return "levels is not a list";
+  if (!spec.levels.length && spec.catalog === undefined)
+    return "levels is empty and no effort catalog is declared, so no level can be offered";
   for (const l of spec.levels)
     if (!l || !LEVEL.test(String(l.id)) || !str(l.description))
       return `a level is not { id, description }: ${JSON.stringify(l)}`;
