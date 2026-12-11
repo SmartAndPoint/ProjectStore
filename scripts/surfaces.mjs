@@ -28,7 +28,7 @@
 import { readFileSync, existsSync, realpathSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
-import { loadHarnesses, harnessIds, detectHarnesses, sourceHarness, MANIFEST_DIR } from "./harness.mjs";
+import { loadHarnesses, harnessIds, detectHarnesses, sourceHarness, harnessHome, MANIFEST_DIR } from "./harness.mjs";
 import { stamp, deriveState, parseProvenance, sourceHash, STALE, STALE_TEXT, FOREIGN_TEXT } from "./provenance.mjs";
 import {
   pluginRoot,
@@ -533,7 +533,11 @@ function underOtherHarnessHome(root, home, env = process.env) {
   const own = sourceHarness()?.id;
   for (const m of loadHarnesses().values()) {
     if (m.id === own || !m.runtime?.home_default) continue;
-    for (const h of [env[m.runtime.home_env || ""], join(home, m.runtime.home_default)]) {
+    // harnessHome, not `env[home_env]`: the raw variable is the XDG ROOT for a
+    // base-directory harness, so every copy under $XDG_CONFIG_HOME — including
+    // ones that are not that harness's at all — would read as "under another
+    // harness's home" and installChannel would answer null.
+    for (const h of [harnessHome(m, { env, home }), join(home, m.runtime.home_default)]) {
       if (!h) continue;
       const d = realOrResolved(h);
       if (r === d || r.startsWith(d + sep)) return true;

@@ -55,6 +55,7 @@ import {
   lintPatterns,
   harnessForOverlay,
   harnessHome,
+  exportableHomeEnv,
   stopCarrier,
   stopCarrierProblem,
   STOP_CARRIERS,
@@ -1440,6 +1441,20 @@ test("generation contract 1: an unbranded home variable in shared_env identifies
       "plugged",
       "its own plugin-root variable is unaffected by the demotion",
     );
+    // And the demotion cannot be undone by ALSO listing the name in
+    // detect_env — the loophole that would make the rule a suggestion.
+    writeFileSync(
+      join(dir, "plugged.json"),
+      JSON.stringify({ ...plugged, runtime: { ...plugged.runtime, detect_env: ["XDG_CONFIG_HOME"] } }),
+      "utf8",
+    );
+    resetManifests();
+    resetDetection();
+    assert.equal(
+      detectHarnessId({ XDG_CONFIG_HOME: "/home/u/.config" }, dir),
+      "claude-code",
+      "a shared name in detect_env is still nobody's evidence",
+    );
   } finally {
     process.chdir(cwd);
     rmSync(empty, { recursive: true, force: true });
@@ -1467,16 +1482,53 @@ test("harness resolvers: home_suffix joins a base-directory variable, and absent
     join("/home/u", ".config/opencode"),
     "unset, the default under $HOME stands and the suffix is already in it",
   );
-  // The shipped shape: a variable that names the home outright. The suffix is
-  // absent, so the value is used as given — this is what must not regress.
+  // Every shipped manifest, by its own declaration — not a list of ids. A
+  // manifest with no suffix must still read its variable as the home itself;
+  // one WITH a suffix must put our folder under it. (An earlier form of this
+  // loop asserted no shipped manifest declares a suffix at all, which was a
+  // claim about today's two rather than a rule, and would have refused the
+  // third the moment it shipped.)
   for (const m of manifests()) {
     if (!m.runtime.home_env) continue;
-    assert.ok(!("home_suffix" in m.runtime), `${m.id}: a shipped manifest states no home_suffix`);
+    const got = harnessHome(m, { env: { [m.runtime.home_env]: "/named" }, home: "/home/u" });
     assert.equal(
-      harnessHome(m, { env: { [m.runtime.home_env]: "/named" }, home: "/home/u" }),
-      "/named",
-      `${m.id}: its variable names the home itself`,
+      got,
+      m.runtime.home_suffix ? join("/named", m.runtime.home_suffix) : "/named",
+      `${m.id}: its variable names ${m.runtime.home_suffix ? "the base its home sits under" : "the home itself"}`,
     );
+  }
+  // A suffix and a default that disagree resolve to two different homes
+  // depending on whether the variable happens to be set — silently. The
+  // default must end with the suffix, so both paths name the same folder.
+  for (const m of manifests()) {
+    if (!m.runtime.home_suffix) continue;
+    assert.ok(
+      String(m.runtime.home_default).endsWith(m.runtime.home_suffix),
+      `${m.id}: home_default ${m.runtime.home_default} must end with home_suffix ${m.runtime.home_suffix}, ` +
+        "or set and unset resolve to different homes",
+    );
+  }
+});
+
+// A base-directory variable is not ours to export. keepEnv writes a harness's
+// home variable so a child host CLI uses the same home; for a base variable
+// that would both double-suffix the child's own answer and relocate the config
+// of every other program the child spawns.
+test("harness resolvers: a base-directory home variable is never ours to hand a child", () => {
+  assert.equal(
+    exportableHomeEnv({
+      runtime: { home_env: "XDG_CONFIG_HOME", home_suffix: "opencode", home_default: ".config/opencode" },
+    }),
+    null,
+    "a base variable is inherited unchanged, not rewritten to our home under it",
+  );
+  assert.equal(exportableHomeEnv({ runtime: { home_env: "CODEX_HOME", home_default: ".codex" } }), "CODEX_HOME");
+  assert.equal(exportableHomeEnv({ runtime: { home_default: ".x" } }), null, "no variable, nothing to hand over");
+  // Both shipped manifests name their home outright, so each is still passed
+  // to a child host CLI — this is what must not regress.
+  for (const m of manifests()) {
+    if (!m.runtime.home_env) continue;
+    assert.equal(exportableHomeEnv(m), m.runtime.home_env, `${m.id}: its home variable is handed to a child`);
   }
 });
 

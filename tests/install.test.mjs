@@ -207,15 +207,19 @@ test("setup rule 5: hostPresence answers whether the registration's CLI is on PA
     // variable to set, and keying on the null would set the literal "null".
     const moved = join(home, "relocated");
     if (m.runtime.home_env) {
+      // Where the variable names a BASE directory, the home is our folder
+      // under it — so the relocated home is the suffixed path, not the
+      // variable's value. Derived from the manifest, never a per-id branch.
+      const at_ = m.runtime.home_suffix ? join(moved, m.runtime.home_suffix) : moved;
       assert.deepEqual(
         at({ PATH: "", [m.runtime.home_env]: moved }),
-        { cli: null, home: null, bin: name, homeDir: moved },
+        { cli: null, home: null, bin: name, homeDir: at_ },
         `${m.id}: the variable names a missing directory`,
       );
-      mkdirSync(moved);
+      mkdirSync(at_, { recursive: true });
       assert.equal(
         at({ PATH: "", [m.runtime.home_env]: moved }).home,
-        moved,
+        at_,
         `${m.id}: the variable wins over the default`,
       );
       assert.equal(at({ PATH: "", [m.runtime.home_env]: "" }).home, homeDir, `${m.id}: an empty variable is unset`);

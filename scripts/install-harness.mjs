@@ -138,6 +138,7 @@ import {
   agentsBlockRow,
   configPath,
   childEnv,
+  exportableHomeEnv,
 } from "./harness.mjs";
 import { GRAMMAR_VERSION } from "./provenance.mjs";
 import {
@@ -1206,7 +1207,8 @@ function keepEnv(env, { harness, projectDir, copyRoot, harnessHome }) {
   const r = harness.runtime || {};
   if (r.plugin_root_env) out[r.plugin_root_env] = copyRoot;
   if (r.project_dir_env) out[r.project_dir_env] = projectDir;
-  if (r.home_env) out[r.home_env] = harnessHome;
+  const homeKey = exportableHomeEnv(harness);
+  if (homeKey) out[homeKey] = harnessHome;
   return out;
 }
 

@@ -209,8 +209,13 @@ function ranked(env, dir) {
     const weak = [
       ...(m.runtime?.detect_env || []).filter((k) => !strong.includes(k)),
       ...claimed.filter((k) => shared.has(k)),
-      m.runtime?.home_env && !shared.has(m.runtime.home_env) ? m.runtime.home_env : null,
-    ].filter(Boolean);
+      m.runtime?.home_env,
+      // A claimed name that is shared stays WEAK (the demotion above): its
+      // owner still recognises it, it just stops deciding. Any other shared
+      // name scores for nobody — including one a manifest also lists in
+      // detect_env, which is how an unbranded variable would otherwise sneak
+      // back in. Applied last so the demotion's re-add is not undone.
+    ].filter((k) => k && (claimed.includes(k) || !shared.has(k)));
     const strongHits = strong.filter((k) => env[k]).length;
     const weakHits = [...new Set(weak)].filter((k) => env[k]).length;
     if (strongHits === 0 && weakHits === 0) continue;
@@ -768,14 +773,30 @@ function containsThisCore(root) {
   return core !== r && core.startsWith(r.endsWith(sep) ? r : r + sep);
 }
 
+// The home variable a child process may be GIVEN, or null. A variable that
+// names the harness's home outright is ours to set, so a child host CLI uses
+// the same home. One that names a BASE directory the home sits under
+// (home_suffix) is not: it belongs to every program the child goes on to
+// spawn, and writing our resolved home back into it would both double-suffix
+// the child's own answer ($BASE/opencode → $BASE/opencode/opencode) and
+// silently relocate the config of everything else the child runs. Such a
+// variable is inherited unchanged, which is already the right answer.
+export function exportableHomeEnv(manifest) {
+  const r = manifest?.runtime || {};
+  return r.home_env && !r.home_suffix ? r.home_env : null;
+}
+
 // The harness's own config directory (~/.claude, ~/.codex, …). Almost always
 // the default under $HOME, but the harness's home variable relocates it — and
 // a consumer that hardcodes the default silently resolves nothing for those
 // users instead of failing loudly.
 export function agentHome(env = process.env, home = homedir()) {
-  const r = activeHarness(env)?.runtime || {};
-  if (r.home_env && env[r.home_env]) return env[r.home_env];
-  return join(home, r.home_default || ".claude");
+  const h = activeHarness(env);
+  const r = h?.runtime || {};
+  // Through harnessHome, not inlined: this read used to resolve the home a
+  // second way and so ignored `home_suffix`, answering the XDG root instead
+  // of our folder under it for a base-directory harness.
+  return harnessHome(h, { env, home }) || join(home, r.home_default || ".claude");
 }
 
 // ─── The project-level layout (the layout ADR, 2026-09-06) ─────────────
