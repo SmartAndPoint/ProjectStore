@@ -247,7 +247,13 @@ test("user text: updateHint under every identity fills {upgrade} with the core's
   let filled = 0;
   for (const env of identities) {
     const h = updateHint({ env });
-    const id = env.PROJECTSTORE_HARNESS || MANIFESTS.find((m) => m.install?.shell === env.PROJECTSTORE_SHELL)?.id;
+    // The shell lookup only where a shell is named: a manifest that ships no
+    // shell has `install.shell` undefined, so an unset PROJECTSTORE_SHELL
+    // matched it — the bare `{}` identity resolved to the first harness
+    // without a shell instead of the source harness.
+    const id =
+      env.PROJECTSTORE_HARNESS ||
+      (env.PROJECTSTORE_SHELL && MANIFESTS.find((m) => m.install?.shell === env.PROJECTSTORE_SHELL)?.id);
     const m = loadHarness(id) || SRC;
     const holds = JSON.stringify(m.update_hint || {}).includes("{upgrade}");
     const alone = holds ? [packageCommand(m, "upgrade", { version: "latest" })] : [];
@@ -565,9 +571,15 @@ test("user text: the agents-block states and the shared surface's row end with t
   for (const speaker of MANIFESTS) {
     const [row] = await checkHarnessSurfaces(null, proj, { read, speaker });
     bad.push(
-      ...lintFinding(`[projectstore:agents] (${speaker.id})`, row, [
-        invocation(speaker, "agents", { args: "register" }),
-      ]),
+      // The directory too: a speaker with no session form is told to run the
+      // core, and a terminal command that does not say where to run it is a
+      // rule violation of its own (rule 1).
+      ...lintFinding(
+        `[projectstore:agents] (${speaker.id})`,
+        row,
+        [invocation(speaker, "agents", { args: "register" })],
+        proj,
+      ),
     );
   }
   assert.deepEqual(bad, []);
@@ -734,7 +746,7 @@ test("user text: both welcome variants, the worktree offer and doctor's worktree
     try {
       const [wt] = checkConfig(null, child);
       assert.equal(wt.check, "worktree-unbound");
-      bad.push(...lintFinding(`worktree-unbound (${m.id})`, wt, [form]));
+      bad.push(...lintFinding(`worktree-unbound (${m.id})`, wt, [form], child));
       const does = m.capabilities?.bind_inherit
         ? "Adopt that binding"
         : "Bind it to the same vault, layout and language";
@@ -1210,7 +1222,16 @@ test("user text, the file half: README, docs/, the shells' READMEs, the site, th
   assert.deepEqual(bad, [], bad.join("\n"));
   // Not vacuous: each manifest's first step is the core's install, last on its
   // line, and each npm description ends with the way in.
-  for (const m of MANIFESTS) assert.ok(m.install.steps[0].endsWith(packageCommand(m, "install")), m.install.steps[0]);
+  for (const m of MANIFESTS) {
+    // A harness that installs nothing has no steps, and says why instead —
+    // the same bargain every stated omission in a manifest makes. Where there
+    // are steps, the first is the core's install, last on its line.
+    if (!m.install.steps.length) {
+      assert.ok(m.install.steps_reason, `${m.id}: no install steps and no steps_reason`);
+      continue;
+    }
+    assert.ok(m.install.steps[0].endsWith(packageCommand(m, "install")), m.install.steps[0]);
+  }
   for (const s of SHELLS) assert.ok(s.description.endsWith(` ${packageCommand([], "setup")}`), s.description);
 });
 

@@ -1950,6 +1950,24 @@ export function plan(
         else unsupportedHost.push([key, s]);
         continue;
       }
+      // "The harness has no such surface" is independent of KIND, and used to
+      // be read only off host rows. A declared-but-off surface of any other
+      // kind fell through to the handler lookup below and was REFUSED for
+      // having no format — turning a stated omission into a blocking error,
+      // and asking a manifest to name a handler for something it never
+      // installs. opencode's plugin row is the first: a plugin there is a
+      // directory the harness discovers, with no marketplace and no host CLI,
+      // so until it ships there is no format to name and nothing to run.
+      // …and only where there is nothing to run. A surface that is off but
+      // still names a format keeps going through its handler, which reports
+      // it with the path and entry it would have had — richer than this
+      // batch's `path: null`, and where the preview has always shown it
+      // (claude-code's mcp_project_entry). What has no format has no handler
+      // and no row anyone can compute: that is the one this batch is for.
+      if (s.supported === false && !s.format) {
+        unsupportedHost.push([key, s]);
+        continue;
+      }
       // The run's block, planned above: the owner places it here, every other
       // harness only records where the preview names it.
       if (s.format === "markdown-block") {
@@ -2028,7 +2046,10 @@ export function plan(
       out.items.push({
         harness: id,
         surface: key,
-        kind: "host",
+        // The surface's own kind, not a literal: this list is no longer host
+        // rows alone, and a row that reported someone else's kind would be a
+        // second fact invented by the reporter.
+        kind: s.kind,
         path: null,
         entry: null,
         state: "unsupported",

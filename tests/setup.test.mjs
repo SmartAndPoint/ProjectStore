@@ -75,6 +75,12 @@ const CODEX = [...loadHarnesses().values()].find((m) =>
   Object.values(m.surfaces || {}).some((s) => s?.format === "portable-plugin-registration"),
 );
 const CC_DIR = SRC.runtime.harness_dir;
+// The checklist's rows, as [id, ticked], for every harness setup lists — and
+// the expectation beside it, naming only the ids a case ticks. Derived, so a
+// harness the sandbox knows nothing about joins the expectation unticked
+// instead of failing every case that reads the set.
+const ticksOf = (r) => r.result.setup.harnesses.map((h) => [h.id, h.ticked]);
+const ticked = (...ids) => listedHarnesses().map((m) => [m.id, ids.includes(m.id)]);
 const REAL_GIT = whichOnPath("git", process.env);
 const GIT_COPY = "projectstore@SmartAndPoint";
 const tmp = (p) => realpathSync(mkdtempSync(join(tmpdir(), p)));
@@ -471,13 +477,7 @@ test(
     const text = t.text();
     assert.ok(text.indexOf("└") < text.indexOf("Plan —"), "PLAN after the rail closed");
     assert.ok(!/projectstore setup · /.test(text), "the rail's top is the badge: PLAN prints none");
-    assert.deepEqual(
-      r.result.setup.harnesses.map((h) => [h.id, h.ticked]),
-      [
-        [SRC.id, true],
-        [CODEX.id, true],
-      ],
-    );
+    assert.deepEqual(ticksOf(r), ticked(SRC.id, CODEX.id));
     // A flag answers the question: drawn answered, and not asked.
     const f = await setup(sandbox(), { keys: [ENTER, ENTER], values: { harness: [CODEX.id], "dry-run": true } });
     assert.equal(railOf(f.t)[4], `◇ ${TITLES.harnesses}  ${CODEX.display_name}`);
@@ -741,13 +741,7 @@ test("setup 'Without a terminal': a bare setup prints the pre-tick set's plan, r
     "vault",
     "statusline",
   ]);
-  assert.deepEqual(
-    envelope.result.setup.harnesses.map((h) => [h.id, h.ticked]),
-    [
-      [SRC.id, true],
-      [CODEX.id, true],
-    ],
-  );
+  assert.deepEqual(ticksOf({ result: envelope.result }), ticked(SRC.id, CODEX.id));
   assert.deepEqual(envelope.result.gate, { confirmed: false, why: "non-tty" });
   // An empty pre-tick set: contract 8's refusal, with the rows' reasons.
   const none = sandbox({ claude: false, codex: false, homes: [], ccDir: false });
@@ -761,7 +755,7 @@ test("setup 'Without a terminal': a bare setup prints the pre-tick set's plan, r
   );
   // One row per listed harness, the ids padded to one width: every reason starts in one column.
   const rows = n.text.split("\n").filter((l) => l.startsWith("  --harness "));
-  assert.equal(rows.length, 2, n.text);
+  assert.equal(rows.length, listedHarnesses().length, n.text);
   assert.equal(new Set(rows.map((l) => l.indexOf("("))).size, 1, n.text);
 });
 
@@ -971,9 +965,13 @@ test(
       listedHarnesses([SRC, CODEX, hidden, shelled]).map((m) => m.id),
       [SRC.id, CODEX.id, "shelled"],
     );
+    // The shipped manifests: every one is offered, because none of them is a
+    // distribution-root registration without a shell. Derived — the rule is
+    // asserted above, against manifests built for it; pinning the ids here
+    // would only say how many harnesses ship today.
     assert.deepEqual(
       listedHarnesses().map((m) => m.id),
-      [SRC.id, CODEX.id],
+      [...loadHarnesses().values()].map((m) => m.id),
     );
     // Enter with nothing ticked keeps the question and says how.
     const bare = sandbox({ claude: false, codex: false, homes: [], ccDir: false });
@@ -2172,15 +2170,11 @@ test("setup 'Idempotence' on the two-harness fixture, without a terminal: the sa
   assert.equal(second.r.code, 0);
   assert.deepEqual(sb.fc.log(), []);
   assert.equal(sb.fx.log().length, codexCalls);
-  const set = (r) => r.result.setup.harnesses.map((h) => [h.id, h.ticked]);
-  assert.deepEqual(set(second.r), set(first.r));
-  assert.deepEqual(set(second.r), [
-    [SRC.id, true],
-    [CODEX.id, true],
-  ]);
+  assert.deepEqual(ticksOf(second.r), ticksOf(first.r));
+  assert.deepEqual(ticksOf(second.r), ticked(SRC.id, CODEX.id));
   // Bare, the second run's pre-ticked set is the same: the state directories hold it.
   const bare = await setup(sb, { values: { "dry-run": true } });
-  assert.deepEqual(set(bare.r), set(first.r));
+  assert.deepEqual(ticksOf(bare.r), ticksOf(first.r));
 });
 
 test(

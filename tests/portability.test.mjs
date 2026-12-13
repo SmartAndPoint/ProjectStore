@@ -166,7 +166,10 @@ test("generation contract 1: every manifest parses strictly and declares what th
     assert.equal(typeof m.hooks.root_placeholder_literal, "boolean", `${n}: hooks.root_placeholder_literal`);
     // runtime.home_env and hooks.root_placeholder follow project_dir_env's
     // rule: string or null, the key always present, and a null carrying its
-    // reason. opencode fills neither (STATED_NULL_KEYS).
+    // reason. Which keys a given manifest fills is its own business and is not
+    // restated here — opencode fills home_env (XDG_CONFIG_HOME, with a
+    // home_suffix) and leaves hooks.config_file and hooks.root_placeholder
+    // null. STATED_NULL_KEYS is the one list; statedNullProblem reads it.
     assert.equal(statedNullProblem(m), null, `${n}: ${statedNullProblem(m)}`);
     assert.ok("verified" in m, `${n}: verified (contract 16) — null or {session, date}`);
     if (m.verified !== null) {
@@ -211,7 +214,14 @@ test("generation contract 1: every manifest parses strictly and declares what th
         ["exclusive", "shared", "host", "registration"].includes(s.kind),
         `${n}: surfaces.${kind}.kind (install spec contract 0, amended 2026-09-05)`,
       );
-      if (s.kind === "registration") {
+      // These describe HOW a registration is driven — a marketplace to stage,
+      // a host CLI, a payload to read back. A surface that is `supported:
+      // false` drives nothing: plan() and surfaceStates both skip it, so the
+      // fields would be dead data, and demanding them would force a manifest
+      // to invent a marketplace for a harness that has no such concept
+      // (opencode discovers a plugin directory with no registration at all).
+      // `why_unsupported` is what such a row owes, and that is asserted below.
+      if (s.kind === "registration" && s.supported !== false) {
         for (const f of ["marketplace_name", "plugin_name", "plugin_subdir", "manifest", "provenance_key", "condition"])
           assert.equal(typeof s[f], "string", `${n}: surfaces.${kind}.${f}`);
         assert.ok(Array.isArray(s.dir) && s.dir.length, `${n}: surfaces.${kind}.dir`);
@@ -272,8 +282,20 @@ test("generation contract 1: every manifest parses strictly and declares what th
           `${n}: reads_natively ${s.reads_natively} is not in this surface's own files`,
         );
       }
-      if (s.kind !== "host")
+      // A format keys the installer's HANDLERS table, and only a supported
+      // surface is ever handed to one; an unsupported row is reported and
+      // skipped. So the format is required exactly where it is used.
+      if (s.kind !== "host" && s.supported !== false)
         assert.equal(typeof s.format, "string", `${n}: surfaces.${kind}.format keys the installer's handler`);
+      // What an unsupported row owes instead: the reason it is off. This is
+      // the whole distinction the schema exists to keep — a surface someone
+      // decided against, versus one someone forgot — and it is what the
+      // installer prints for the row (install-harness.mjs, install-handlers.mjs).
+      if (s.supported === false)
+        assert.ok(
+          typeof s.why_unsupported === "string" && s.why_unsupported.length > 0,
+          `${n}: surfaces.${kind} is off and says no why_unsupported`,
+        );
     }
     assert.ok(Array.isArray(m.rewrites), `${n}: rewrites`);
   }
@@ -1524,11 +1546,17 @@ test("harness resolvers: a base-directory home variable is never ours to hand a 
   );
   assert.equal(exportableHomeEnv({ runtime: { home_env: "CODEX_HOME", home_default: ".codex" } }), "CODEX_HOME");
   assert.equal(exportableHomeEnv({ runtime: { home_default: ".x" } }), null, "no variable, nothing to hand over");
-  // Both shipped manifests name their home outright, so each is still passed
-  // to a child host CLI — this is what must not regress.
+  // Every shipped manifest, by its own declaration: a variable that names the
+  // home outright is handed to a child host CLI, one that names a base is not.
+  // (An earlier form asserted the first case for every manifest, which was a
+  // claim about the two that existed then.)
   for (const m of manifests()) {
     if (!m.runtime.home_env) continue;
-    assert.equal(exportableHomeEnv(m), m.runtime.home_env, `${m.id}: its home variable is handed to a child`);
+    assert.equal(
+      exportableHomeEnv(m),
+      m.runtime.home_suffix ? null : m.runtime.home_env,
+      `${m.id}: a ${m.runtime.home_suffix ? "base" : "home"} variable is ${m.runtime.home_suffix ? "inherited" : "handed to a child"}`,
+    );
   }
 });
 
@@ -2416,6 +2444,11 @@ test("contract 18, layer 2: where bind cannot inherit, the bind the offer names 
     const flags = form.match(/--[a-z][a-z-]*/g) || [];
     assert.deepEqual(flags, ["--layout", "--language"], form);
     const t = m.surfaces?.commands || {};
+    // A harness with no bind command of its own has no form to check: its
+    // commands surface is off, so nothing is rendered and the source's own
+    // command is not the one this harness would name. Skipped rather than
+    // asserted against someone else's file (opencode, until its commands ship).
+    if (t.supported === false && !t.rendered_as) continue;
     const rel =
       t.rendered_as === "skill" && t.rendered_name
         ? join(m.output_dir, "skills", t.rendered_name.split("<name>").join("bind"), "SKILL.md")

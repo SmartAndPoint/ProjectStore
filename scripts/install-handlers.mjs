@@ -122,19 +122,25 @@ export function planAgentsBlock(ctx, key, s) {
     // (both measured 2026-09-09). Either way, disowning one harness silently
     // disabled the other.
     //
-    // The test is static manifest data, not detection: is the file the block
-    // lives in one that ANOTHER manifest also names? No project state is read,
-    // so there is no circularity — and the single-harness case is untouched,
-    // because a file only one manifest names is that harness's to clear.
-    // Over-conservative on purpose: a block left behind is a marked,
-    // self-describing region a user can delete, where a deleted file another
-    // harness reads is silent breakage. `--surface agents_block` still removes
-    // it, which is the confirmation the gate asks for everywhere else.
-    //
     // "Another" means a manifest OUTSIDE this run (rule 4): a run that names
     // every harness reading the file is the last one, and removes the block
     // once. Excluding only the planning harness kept the block for a harness
     // that was in the same run.
+    //
+    // The test is static manifest data, not detection, and an attempt to make
+    // it read the project was measured and withdrawn on 2026-12-11. Gating on
+    // "the project uses that harness" (detectHarnesses) reintroduced the
+    // 2026-09-09 defect this rule exists for: `install --harness codex` and
+    // `install --harness opencode` write nothing project-local but the block
+    // itself — no harness directory of ours, and no state directory, which is
+    // setup's (install-harness.mjs, ensureState) — so for exactly the
+    // harnesses whose only surface IS the block, "installed here" is
+    // unobservable, and a later `uninstall --harness claude-code` deleted
+    // AGENTS.md outright. Over-conservative on purpose: a block left behind
+    // is a marked, self-describing region a user can delete, where a deleted
+    // file another harness reads is silent breakage. `--surface agents_block`
+    // still removes it, which is the confirmation the gate asks for
+    // everywhere else.
     const inRun = new Set(run.map((m) => m?.id));
     const outside = [...loadHarnesses().values()].filter((m) => !inRun.has(m.id));
     const alsoRead = (file) => outside.some((m) => (agentsBlockRow(m)?.[1].files || []).includes(file));

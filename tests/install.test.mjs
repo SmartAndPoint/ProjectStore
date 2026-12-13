@@ -172,35 +172,47 @@ test("install contract 8: a project is detected by its harness directory, and an
 
 test("setup rule 5: hostPresence answers whether the registration's CLI is on PATH and the home directory exists, from the manifest's names, for every host", () => {
   for (const m of manifests()) {
-    const s = Object.entries(m.surfaces || {}).find(
-      ([k, x]) => !k.startsWith("_") && x?.kind === "registration" && x.cli?.bin,
-    )?.[1];
-    assert.ok(s, `${m.id}: its registration surface names its CLI`);
-    const name = s.cli.bin;
+    // The same find hostPresence does, `supported: false` included: a harness
+    // whose registration surface is off names no CLI to look for, and asking
+    // every manifest for one would make a manifest invent a host CLI for a
+    // surface it never drives (opencode, whose plugin row is off). The home
+    // half below is every manifest's, CLI or not — that is the half this
+    // assertion is for.
+    const s =
+      Object.entries(m.surfaces || {}).find(
+        ([k, x]) => !k.startsWith("_") && x?.kind === "registration" && x.supported !== false && x.cli?.bin,
+      )?.[1] || null;
+    const name = s ? s.cli.bin : null;
     const home = mkdtempSync(join(tmpdir(), "ps-presence-home-"));
     const bin = mkdtempSync(join(tmpdir(), "ps-presence-bin-"));
     const homeDir = join(home, m.runtime.home_default);
     const at = (env) => hostPresence(m, { env, home });
     assert.deepEqual(at({ PATH: bin }), { cli: null, home: null, bin: name, homeDir }, `${m.id}: neither`);
-    // A file that is not executable is not the CLI.
-    writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n");
-    if (process.platform !== "win32") {
-      chmodSync(join(bin, name), 0o644);
-      assert.equal(at({ PATH: bin }).cli, null, `${m.id}: not executable`);
+    if (name) {
+      // A file that is not executable is not the CLI.
+      writeFileSync(join(bin, name), "#!/bin/sh\nexit 0\n");
+      if (process.platform !== "win32") {
+        chmodSync(join(bin, name), 0o644);
+        assert.equal(at({ PATH: bin }).cli, null, `${m.id}: not executable`);
+      }
+      chmodSync(join(bin, name), 0o755);
+      assert.deepEqual(
+        at({ PATH: bin }),
+        { cli: join(bin, name), home: null, bin: name, homeDir },
+        `${m.id}: the CLI alone`,
+      );
     }
-    chmodSync(join(bin, name), 0o755);
-    assert.deepEqual(
-      at({ PATH: bin }),
-      { cli: join(bin, name), home: null, bin: name, homeDir },
-      `${m.id}: the CLI alone`,
-    );
-    // A file where the home should be is not a home.
+    // A file where the home should be is not a home. The parent first: a
+    // home_default may be nested (opencode's is .config/opencode), and its
+    // parent is not what this is testing.
+    mkdirSync(dirname(homeDir), { recursive: true });
     writeFileSync(homeDir, "");
     assert.equal(at({ PATH: "" }).home, null, `${m.id}: a file is not a home directory`);
     rmSync(homeDir);
     mkdirSync(homeDir);
     assert.deepEqual(at({ PATH: "" }), { cli: null, home: homeDir, bin: name, homeDir }, `${m.id}: the home alone`);
-    assert.deepEqual(at({ PATH: bin }), { cli: join(bin, name), home: homeDir, bin: name, homeDir }, `${m.id}: both`);
+    if (name)
+      assert.deepEqual(at({ PATH: bin }), { cli: join(bin, name), home: homeDir, bin: name, homeDir }, `${m.id}: both`);
     // The manifest's home variable relocates the home, and an empty one is
     // unset — for a harness that names one. A manifest with home_env null has
     // no variable to set, and keying on the null would set the literal
@@ -3319,13 +3331,19 @@ test("one block per run, the roster: plan(…, { layout }) renders that layout's
   assert.notEqual(named.after, bound.after);
 });
 
-test("one block per run, uninstall of both: one block removal and one import removal, the emptied files deleted, DONE counts two; one harness alone keeps the block, and Codex's alone keeps Claude Code's bridge; prose in AGENTS.md stays", async () => {
+test("one block per run, uninstall of both: the block stays while a third manifest reads AGENTS.md, one import removal, the emptied file deleted, DONE counts one; one harness alone keeps the block, and Codex's alone keeps Claude Code's bridge; prose in AGENTS.md stays", async () => {
   const ids = BOTH.map((m) => m.id);
+  // Naming every harness the PROJECT uses is not naming every harness that
+  // reads AGENTS.md: a third manifest reads it too (opencode, 2026-12-11), and
+  // the shared-file rule is static manifest data — it cannot see that this
+  // project has never used that harness. So the block stays, with its reason
+  // and its way out, and the import goes with the file that held only it.
+  // What removes the block here is `--surface agents_block`, asserted below.
   const removed = [
-    [SRC.id, "agents_block", "remove", "AGENTS.md"],
+    [SRC.id, "agents_block", "skip", "AGENTS.md"],
     [SRC.id, "agents_block_import", "remove", "CLAUDE.md"],
   ];
-  // Only the block and the import: DONE counts exactly those two.
+  // Only the import: DONE counts exactly that one.
   const a = bothInstalled();
   const chunks = [];
   const out = {
@@ -3344,9 +3362,14 @@ test("one block per run, uninstall of both: one block removal and one import rem
     ask: async () => "y",
   });
   assert.deepEqual(rowsOf(a.proj, blockRows(r.plan)), removed);
-  assert.ok(!existsSync(join(a.proj, "AGENTS.md")), "AGENTS.md, left empty, is deleted");
+  assert.equal(read(join(a.proj, "AGENTS.md")), BLOCK + "\n", "the block another manifest reads stays");
+  assert.match(
+    item(r.plan, "agents_block").reason,
+    /read by another harness too .* --surface agents_block/,
+    item(r.plan, "agents_block").reason,
+  );
   assert.ok(!existsSync(join(a.proj, "CLAUDE.md")), "CLAUDE.md held only the import");
-  assert.match(chunks.join(""), /\nDone — 2 changes in /);
+  assert.match(chunks.join(""), /\nDone — 1 change in /);
 
   // One harness of the two: the block stays, with today's reason. The import
   // stays too when it is the bridge of the harness left out — the file that
@@ -3380,13 +3403,14 @@ test("one block per run, uninstall of both: one block removal and one import rem
       );
   }
 
-  // The user's prose in AGENTS.md: the file stays, holding it.
+  // The user's prose in AGENTS.md: the file stays, holding it — and holding
+  // the block too, which this run keeps for the manifest outside it.
   const c = bothInstalled();
   writeFileSync(join(c.proj, "AGENTS.md"), "# Agents\n\n" + read(join(c.proj, "AGENTS.md")));
   const u = plan(c.proj, { harnesses: ids, mode: "uninstall", home: c.home, root: ROOT, env: c.env });
   assert.deepEqual(rowsOf(c.proj, blockRows(u)), removed);
   apply(u, { env: c.env, home: c.home });
-  assert.equal(read(join(c.proj, "AGENTS.md")), "# Agents\n");
+  assert.equal(read(join(c.proj, "AGENTS.md")), "# Agents\n\n" + BLOCK + "\n");
   assert.ok(!existsSync(join(c.proj, "CLAUDE.md")), "CLAUDE.md held only the import");
 });
 
@@ -3540,18 +3564,27 @@ test("one block per run, rule 5: a bare uninstall selects by directory or state 
   );
 });
 
-test("one block per run, the critic's case: a bare uninstall of a Claude-only project a Codex session ran in removes the block, the import and Codex's welcome; prose stays; without state/codex/ the block stays", async () => {
+test("one block per run, the critic's case: a bare uninstall of a Claude-only project a Codex session ran in keeps the block while a third manifest reads AGENTS.md, takes the import and Codex's welcome, leaves prose; --surface agents_block is the way out", async () => {
   const env = noHostEnv();
+  // The run names every harness the PROJECT uses. It does not name every
+  // harness that READS AGENTS.md — a third manifest does (opencode,
+  // 2026-12-11) — and the shared-file rule is static manifest data, so it
+  // cannot tell a harness this project never used from one it did. The block
+  // stays, with its reason and its way out; everything else the uninstall owns
+  // still goes. An import is taken only where it would dangle or where it is
+  // all its file holds: the first case's CLAUDE.md has prose and a target that
+  // survives, so it stays whole.
   const cases = [
-    ["prose in CLAUDE.md", BLOCK + "\n", "@AGENTS.md\n\n# Mine\n", { "AGENTS.md": null, "CLAUDE.md": "# Mine\n" }],
+    ["prose in CLAUDE.md", BLOCK + "\n", "@AGENTS.md\n\n# Mine\n", { "CLAUDE.md": "@AGENTS.md\n\n# Mine\n" }, []],
     [
       "prose in AGENTS.md",
       "# Agents\n\n" + BLOCK + "\n",
       "@AGENTS.md\n",
-      { "AGENTS.md": "# Agents\n", "CLAUDE.md": null },
+      { "CLAUDE.md": null },
+      [[SRC.id, "agents_block_import", "remove", "CLAUDE.md"]],
     ],
   ];
-  for (const [what, agents, claude, after] of cases) {
+  for (const [what, agents, claude, after, imports] of cases) {
     const { proj, lp } = stateProject();
     writeFileSync(join(proj, "AGENTS.md"), agents);
     writeFileSync(join(proj, "CLAUDE.md"), claude);
@@ -3559,24 +3592,39 @@ test("one block per run, the critic's case: a bare uninstall of a Claude-only pr
     assert.deepEqual(r.plan.harnesses, [SRC.id, CODEX.id], what);
     assert.deepEqual(
       rowsOf(proj, blockRows(r.plan)),
-      [
-        [SRC.id, "agents_block", "remove", "AGENTS.md"],
-        [SRC.id, "agents_block_import", "remove", "CLAUDE.md"],
-      ],
+      [[SRC.id, "agents_block", "skip", "AGENTS.md"], ...imports],
       what,
     );
+    assert.match(item(r.plan, "agents_block").reason, /read by another harness too/, what);
     assert.equal(r.failed, null, what);
-    for (const [f, text] of Object.entries(after)) {
-      if (text === null) assert.ok(!existsSync(join(proj, f)), `${what}: ${f} held only ours and is gone`);
-      else assert.equal(read(join(proj, f)), text, `${what}: ${f} keeps the user's prose`);
-    }
+    assert.equal(read(join(proj, "AGENTS.md")), agents, `${what}: the block and any prose beside it stay`);
     assert.equal(
       existsSync(lp.harnessState(CODEX.id)),
       false,
       `${what}: the welcome marker and the empty state/codex/ are gone`,
     );
+    for (const [f, text] of Object.entries(after)) {
+      if (text === null) assert.ok(!existsSync(join(proj, f)), `${what}: ${f} held only ours and is gone`);
+      else assert.equal(read(join(proj, f)), text, `${what}: ${f} keeps the user's prose`);
+    }
+    // Naming the surface is the confirmation, and it removes the block the
+    // bare run left: the way out the skip's own reason names.
+    const forced = await runVerb("uninstall", proj, {
+      root: ROOT,
+      home: tmp("home"),
+      env,
+      surfaces: ["agents_block"],
+      ask: async () => "y",
+    });
+    assert.equal(item(forced.plan, "agents_block").action, "remove", what);
+    assert.equal(
+      existsSync(join(proj, "AGENTS.md")),
+      agents.trim() !== BLOCK.trim(),
+      `${what}: only prose keeps the file`,
+    );
   }
-  // The same project without state/codex/: Claude Code alone, and the block stays, as today.
+  // The same project without state/codex/: Claude Code alone, and the block
+  // stays — as it did with two manifests, for the same reason.
   const today = project({ bound: false, agents: BLOCK + "\n", claude: "@AGENTS.md\n\n# Mine\n" });
   const t = await runVerb("uninstall", today, { root: ROOT, home: tmp("home"), env, ask: async () => "y" });
   assert.deepEqual(t.plan.harnesses, [SRC.id]);

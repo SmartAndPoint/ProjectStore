@@ -193,6 +193,14 @@ export function harnessRows({ listed, detected, presence, home = null }) {
     if (p.cli) return row(false, `${p.bin} is on PATH but has not run on this machine yet (no ${at})`);
     if (p.home && p.bin)
       return row(false, `${at} exists, but ${p.bin} is not on PATH — install ${m.display_name} first`);
+    // A harness whose registration surface is off names no host CLI, so there
+    // is no binary to look for and every branch above is unreachable for it.
+    // Its home is the only machine-level signal there is, and it carries the
+    // same meaning `on PATH and the home exists` carries for the others: the
+    // host has run on this machine. Read any weaker and opencode, whose home
+    // is ~/.config/opencode, would be reported "not found on this machine"
+    // while the person is sitting in it.
+    if (p.home) return row(!anyUsed, anyUsed ? `not used in this project yet; ${at} exists` : `${at} exists`);
     return row(false, "not found on this machine");
   });
 }

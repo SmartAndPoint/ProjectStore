@@ -10,7 +10,7 @@ Options
   --verbose        every row's reasoning, each step's why and the host's own notes
   --json           the envelope
 
-Harnesses   claude-code, codex
+Harnesses   claude-code, codex, opencode
 
 Examples
 

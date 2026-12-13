@@ -26,6 +26,15 @@ for (const m of loadHarnesses().values()) if (m.runtime?.plugin_root_env) delete
 // every pointer a verb writes, to the developer's live session (the record
 // spec, contract 1). A test that needs a session passes its own.
 for (const m of loadHarnesses().values()) if (m.runtime?.session_id_env) delete process.env[m.runtime.session_id_env];
+// Every harness's session marker (runtime.session_env): identifiedHarnessId
+// falls back to it when nothing stronger answers, so a suite run from a host
+// session identifies as that host — and the fallback takes the first manifest
+// that matches, so which one depends on readdir order. Measured 2026-12-11:
+// the suite run from an opencode session inherits OPENCODE=1, and a dozen
+// tests of a Claude-only project were told the block was invisible to
+// opencode. The same hole was always open for CLAUDECODE; no one had run the
+// suite from a Claude Code session. A test of the fallback passes its own.
+for (const m of loadHarnesses().values()) for (const k of m.runtime?.session_env || []) delete process.env[k];
 // Every harness's registration deferral marker (runtime.registration_defer_env):
 // a host session that runs the suite carries its own, and every registration
 // of that harness a test plans would defer. A test of the deferral sets it on
