@@ -36,6 +36,7 @@ import {
   importsLine,
   layoutPaths,
   newerBlockWords,
+  staleBlockWords,
 } from "./lib.mjs";
 
 export function rel(projectDir, p) {
@@ -364,9 +365,11 @@ export function planAgentsBlock(ctx, key, s) {
       entry,
       state: "ours-stale",
       action: "replace-entry",
-      // analyseBlock reached the same branch by the same tests; its words are
-      // the ones doctor says, and saying them twice is how they drift.
-      reason: a.reason,
+      // Not `a.reason`: analyseBlock returns at its duplicates test before it
+      // reaches the version/content one, so a stale block that is ALSO
+      // duplicated carries the duplicate's sentence — which says nothing about
+      // why this entry is being replaced. The words have one home instead.
+      reason: staleBlockWords(current.block.v, a.version),
       before: current.text,
       after: replaceAgentsBlock(current.text, a.desired),
     });

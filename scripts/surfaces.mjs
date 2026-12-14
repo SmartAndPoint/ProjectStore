@@ -39,6 +39,7 @@ import {
   findAgentsBlock,
   agentsBlockVersion,
   newerBlockWords,
+  staleBlockWords,
   isNewerBlock,
   agentsBlockTemplatePath,
   renderAgentsBlock,
@@ -230,14 +231,7 @@ export function analyseBlock(
     };
   if (a.newer) return { ...a, state: "ours-newer", reason: `${words}: left as it is` };
   if (a.current.block.v === a.version && a.current.block.block === a.desired) return { ...a, state: "ours-current" };
-  return {
-    ...a,
-    state: "ours-stale",
-    reason:
-      a.current.block.v !== a.version
-        ? `v${a.current.block.v} → v${a.version}`
-        : "content differs from the current source",
-  };
+  return { ...a, state: "ours-stale", reason: staleBlockWords(a.current.block.v, a.version) };
 }
 
 // ─── json-entry: one entry in a JSON file the user co-owns ─────────────

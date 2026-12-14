@@ -214,6 +214,7 @@
   "slugify",
   "speakingDisplayName",
   "speakingHarness",
+  "staleBlockWords",
   "stagePortableMarketplace",
   "stateDir",
   "statusLineIsOurWiring",

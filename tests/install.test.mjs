@@ -481,6 +481,28 @@ test("install contract 6: a current block is skipped, a stale one is replaced in
   assert.equal(after, prose + BLOCK + tail, "only the block changed");
 });
 
+import { analyseBlock } from "../scripts/surfaces.mjs";
+
+test("install contract 6: a stale block that is ALSO duplicated says why its entry is replaced, while the duplicate's row keeps the duplicate's words", () => {
+  const { home, root } = fixture();
+  const old = BLOCK.replace(`projectstore:agents v${VERSION}`, `projectstore:agents v${VERSION - 1}`);
+  const proj = project({ agents: old, claude: "# Mine\n\n" + old });
+  const rows = plan(proj, { home, root, harnesses: [SRC.id], mode: "install" }).items.filter(
+    (i) => i.surface === "agents_block",
+  );
+  const replaced = rows.find((i) => i.action === "replace-entry");
+  assert.equal(relative(proj, replaced.path), "AGENTS.md");
+  assert.equal(replaced.reason, `v${VERSION - 1} → v${VERSION}`);
+  const removed = rows.find((i) => i.action === "remove");
+  assert.equal(relative(proj, removed.path), "CLAUDE.md");
+  assert.ok(removed.reason.startsWith("duplicate of the block in AGENTS.md"), removed.reason);
+  // Doctor's wording is unmoved: analyseBlock still names the duplicate.
+  assert.equal(
+    analyseBlock(proj, SRC.surfaces.agents_block, { root }).reason,
+    "also in CLAUDE.md; install keeps the one in AGENTS.md",
+  );
+});
+
 // ─── A newer block (the install spec, contracts 4, 6 and 9, as amended 2026-10-14) ───
 
 // A block a newer copy wrote: its marker above this copy's template, and a
