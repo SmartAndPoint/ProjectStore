@@ -71,8 +71,6 @@ import {
   findAgentsBlock,
   renderAgentsBlock,
   agentsBlockVersion,
-  blockReaders,
-  withBlockReaders,
   syncStatusLine,
   stateDir,
   sessionStatePath,
@@ -89,16 +87,6 @@ const CFG_DIR = SRC.runtime.harness_dir; // the harness's own directory (setting
 const TEMPLATE = readFileSync(join(ROOT, "templates", "claude-md-block.md.tmpl"), "utf8");
 const VERSION = agentsBlockVersion(TEMPLATE);
 const BLOCK = renderAgentsBlock(TEMPLATE, null);
-// What a run WRITES: the same block, recording the harnesses it was written
-// for. BLOCK itself stays the recordless form — a valid precondition, and what
-// every copy before this story wrote.
-const blockFor = (...ids) => withBlockReaders(BLOCK, ids);
-// "This file holds our block", whatever it records — for the cases about
-// placement, where who reads it is beside the point.
-const holdsBlock = (text) => {
-  const f = findAgentsBlock(String(text ?? ""));
-  return !!f && !f.unclosed && withBlockReaders(f.block, []) === BLOCK;
-};
 
 // A real one in the developer's environment would redirect the fake home.
 delete process.env[SRC.runtime.home_env];
@@ -470,41 +458,13 @@ test("install: a dev checkout wires the plugin script directly and plans no laun
 
 // ─── The block (contract 6, ADR-002) ────────────────────────────────────
 
-test("the block records its readers in its own marker: a round trip, a recordless block reading null, and every other byte kept", () => {
-  // The record has to survive a clone, so it rides in the artifact rather than
-  // the binding (LAYOUT.gitignore keeps projectstore.json out of the commit).
-  const one = withBlockReaders(BLOCK, ["codex", "claude-code"]);
-  assert.deepEqual(blockReaders(one), ["codex", "claude-code"], "the order a run added them in");
-  assert.equal(
-    one.slice(one.indexOf("\n")),
-    BLOCK.slice(BLOCK.indexOf("\n")),
-    "only the open marker is touched — the body is byte-identical",
-  );
-  assert.equal(findAgentsBlock(one).v, VERSION, "no version bump: every copy ever shipped reads it as this v");
-  assert.equal(findAgentsBlock(one).block, one, "and the parser still spans exactly the block");
-
-  assert.equal(blockReaders(BLOCK), null, "a block written before this story records nothing");
-  assert.equal(blockReaders("# no block here"), null);
-  assert.deepEqual(blockReaders(withBlockReaders(one, ["codex"])), ["codex"], "narrowing rewrites the record");
-  assert.equal(withBlockReaders(one, []), BLOCK, "an empty list takes the token out again — the exact inverse");
-  assert.deepEqual(blockReaders(withBlockReaders(one, ["codex", "codex"])), ["codex"], "a repeat is recorded once");
-  // A teammate's commit can name a harness this copy has never heard of. It
-  // is a reader like any other; nothing here filters by the known manifests.
-  assert.deepEqual(blockReaders(withBlockReaders(BLOCK, ["from-the-future"])), ["from-the-future"]);
-});
-
 // [install#6]
 test("install contract 6: a current block is skipped, a stale one is replaced in place with the user's prose byte-identical", () => {
   const { home, root } = fixture();
   const prose = "# Mine\n\nSome rules of my own.\n\n";
   const tail = "\n\n## Below\n\nMore of mine.\n";
-  const current = project({ claude: prose + blockFor(SRC.id) + tail });
+  const current = project({ claude: prose + BLOCK + tail });
   assert.equal(item(plan(current, { home, root }), "agents_block").state, "ours-current");
-  // The same block without the record is current in every byte but the
-  // marker, and the run that finds it says exactly that.
-  const unrecorded = item(plan(project({ claude: prose + BLOCK + tail }), { home, root }), "agents_block");
-  assert.equal(unrecorded.action, "replace-entry");
-  assert.match(unrecorded.reason, /record of who reads it, which this run adds claude-code to/);
 
   const old = BLOCK.replace(`projectstore:agents v${VERSION}`, "projectstore:agents v2").replace(
     "- **Report instruction conflicts",
@@ -518,7 +478,7 @@ test("install contract 6: a current block is skipped, a stale one is replaced in
   assert.match(i.reason, /v2 → v/);
   apply(p);
   const after = read(join(stale, "CLAUDE.md"));
-  assert.equal(after, prose + blockFor(SRC.id) + tail, "only the block changed");
+  assert.equal(after, prose + BLOCK + tail, "only the block changed");
 });
 
 // ─── A newer block (the install spec, contracts 4, 6 and 9, as amended 2026-10-14) ───
@@ -580,7 +540,7 @@ test("newer block: the named surface writes this copy's render over one in place
     assert.deepEqual([i.state, i.action], ["ours-newer", "replace-entry"]);
     assert.match(i.reason, /--surface agents_block names it$/);
     apply(n);
-    assert.equal(read(join(proj, "CLAUDE.md")), prose + blockFor(SRC.id));
+    assert.equal(read(join(proj, "CLAUDE.md")), prose + BLOCK);
   }
   const gone = project({ claude: prose + NEWER });
   apply(plan(gone, { home, root, mode: "uninstall", surfaces: ["agents_block"] }));
@@ -649,7 +609,7 @@ test("newer block: a named run that must add an import adds it and leaves the ne
   const next = plan(proj, { home, root, surfaces: ["agents_block"] });
   assert.equal(item(next, "agents_block").action, "replace-entry");
   apply(next);
-  assert.ok(read(join(proj, "AGENTS.md")).includes(blockFor(SRC.id)));
+  assert.ok(read(join(proj, "AGENTS.md")).includes(BLOCK));
 });
 
 // The defect this pins, measured on the smoke stand 2026-09-07: a fresh install
@@ -669,7 +629,7 @@ test("install contract 6: on a project with neither file, the harness's own list
   assert.equal(item(p, "agents_block").action, "create", "neither file exists, so the block's file is created");
   assert.equal(item(p, "agents_block_import"), undefined, "a one-file list has nothing to import from");
   apply(p);
-  assert.ok(read(join(bare, "AGENTS.md")).includes(blockFor("codex")));
+  assert.ok(read(join(bare, "AGENTS.md")).includes(BLOCK));
   assert.ok(!existsSync(join(bare, "CLAUDE.md")), "Codex never reads CLAUDE.md — a fresh install must not create one");
 
   // The contrast, on the same shape of project: the source harness's list has
@@ -689,7 +649,7 @@ test("install contract 6: on a project with neither file, the harness's own list
     "KNOWN: with neither file present the two-entry list falls to its last entry",
   );
   apply(q);
-  assert.ok(read(join(src, "CLAUDE.md")).includes(blockFor(SRC.id)));
+  assert.ok(read(join(src, "CLAUDE.md")).includes(BLOCK));
   assert.ok(!existsSync(join(src, "AGENTS.md")));
 });
 
@@ -701,7 +661,7 @@ test("install contract 6 / ADR-002 decision 3: AGENTS.md is preferred, CLAUDE.md
   assert.equal(item(p, "agents_block").path, join(proj, "AGENTS.md"));
   assert.equal(item(p, "agents_block_import").entry, "@AGENTS.md");
   apply(p);
-  assert.ok(read(join(proj, "AGENTS.md")).includes(blockFor(SRC.id)));
+  assert.ok(read(join(proj, "AGENTS.md")).includes(BLOCK));
   assert.equal(read(join(proj, "CLAUDE.md")), "@AGENTS.md\n\n# Mine\n");
 
   // The block sits in CLAUDE.md; the user then adds AGENTS.md → migrate.
@@ -716,7 +676,7 @@ test("install contract 6 / ADR-002 decision 3: AGENTS.md is preferred, CLAUDE.md
   assert.match(mp.items[0].reason, /@AGENTS\.md import added/);
   apply(mp);
   assert.equal(read(join(mig, "CLAUDE.md")), "@AGENTS.md\n\n# Mine\n", "removed from CLAUDE.md, import added");
-  assert.ok(read(join(mig, "AGENTS.md")).includes(blockFor(SRC.id)), "added to AGENTS.md");
+  assert.ok(read(join(mig, "AGENTS.md")).includes(BLOCK), "added to AGENTS.md");
   assert.equal(findAgentsBlock(read(join(mig, "AGENTS.md"))).count, 1);
 });
 
@@ -1541,10 +1501,7 @@ test("install: the roster filter drops an agent line whose verb wraps onto the s
 // [install#6]
 test("install contract 6 / ADR-002 decision 3: two files with one block each resolve to the preferred one, never a refusal", () => {
   const { home, root } = fixture();
-  const proj = project({
-    claude: "# Mine\n\n" + blockFor(SRC.id) + "\n",
-    agents: "# Agents\n\n" + blockFor(SRC.id) + "\n",
-  });
+  const proj = project({ claude: "# Mine\n\n" + BLOCK + "\n", agents: "# Agents\n\n" + BLOCK + "\n" });
   const p = plan(proj, { home, root, surfaces: ["agents_block"] });
   assert.equal(p.ok, true);
   assert.deepEqual(
@@ -1600,7 +1557,7 @@ test("install contract 6: the block lands in the file every installed harness ca
   //    for — the maintainer's rule, 2026-09-09.
   const solo = project({ claude: "# Mine\n" });
   apply(plan(solo, { harnesses: [SRC.id], home, root, env: noHostEnv(), surfaces: ["agents_block"] }));
-  assert.ok(holdsBlock(read(join(solo, own))), `the block is in ${own}`);
+  assert.ok(read(join(solo, own)).includes(BLOCK), `the block is in ${own}`);
   assert.ok(!existsSync(join(solo, shared)), `${shared} is not created for a single harness`);
 
   // 2. A second harness arrives. The block MOVES to the file both can read and
@@ -1608,14 +1565,12 @@ test("install contract 6: the block lands in the file every installed harness ca
   //    Before this, each harness created its own copy and the project carried
   //    the block twice until some later run repaired it.
   apply(plan(solo, { harnesses: [other.id], home, root, env: noHostEnv(), surfaces: ["agents_block"] }));
-  assert.ok(holdsBlock(read(join(solo, shared))), `the block moved to ${shared}`);
-  assert.ok(!holdsBlock(read(join(solo, own))), `${own} no longer carries a second copy`);
+  assert.ok(read(join(solo, shared)).includes(BLOCK), `the block moved to ${shared}`);
+  assert.ok(!read(join(solo, own)).includes(BLOCK), `${own} no longer carries a second copy`);
   assert.ok(read(join(solo, own)).includes(`@${shared}`), `${own} imports ${shared}`);
   assert.equal(read(join(solo, own)).trim().split("\n").pop(), "# Mine", "the user's prose survives the move");
-  // And both harnesses now agree there is nothing left to do. The two that
-  // ran: a manifest that never installed here is not settled, because it is
-  // not in the block's record of who reads it, and its own install adds it.
-  for (const m of [SRC, other]) {
+  // And both harnesses now agree there is nothing left to do.
+  for (const m of manifests()) {
     assert.equal(
       item(plan(solo, { harnesses: [m.id], home, root, env: noHostEnv(), surfaces: ["agents_block"] }), "agents_block")
         .action,
@@ -1630,7 +1585,7 @@ test("install contract 6: the block lands in the file every installed harness ca
   //    session went on reading a file the substance had left.
   const fresh = project({ claude: "# Mine\n" });
   apply(plan(fresh, { harnesses: [other.id], home, root, env: noHostEnv(), surfaces: ["agents_block"] }));
-  assert.ok(holdsBlock(read(join(fresh, shared))));
+  assert.ok(read(join(fresh, shared)).includes(BLOCK));
   assert.ok(read(join(fresh, own)).includes(`@${shared}`), `${own} must import ${shared}, whichever harness installed`);
 
   // 4. And no file is conjured for a harness that does not read it: installing
@@ -1638,7 +1593,7 @@ test("install contract 6: the block lands in the file every installed harness ca
   //    and nothing else.
   const bare = project({});
   apply(plan(bare, { harnesses: [other.id], home, root, env: noHostEnv(), surfaces: ["agents_block"] }));
-  assert.ok(holdsBlock(read(join(bare, shared))));
+  assert.ok(read(join(bare, shared)).includes(BLOCK));
   assert.ok(!existsSync(join(bare, own)), `${own} is not created for a harness that does not read it`);
 });
 
@@ -1667,9 +1622,9 @@ test("install contract 6: installing for a harness leaves the file that harness 
 
     assert.ok(existsSync(join(proj, native)), `${m.id}: ${native} must exist after installing for this harness`);
     const text = read(join(proj, native));
-    const here = holdsBlock(text);
+    const here = text.includes(BLOCK);
     const elsewhere = foreign.some(
-      (f) => existsSync(join(proj, f)) && holdsBlock(read(join(proj, f))) && text.includes(`@${f}`),
+      (f) => existsSync(join(proj, f)) && read(join(proj, f)).includes(BLOCK) && text.includes(`@${f}`),
     );
     assert.ok(here || elsewhere, `${m.id}: ${native} carries neither the block nor an import to the file that does`);
     assert.equal(
@@ -1700,28 +1655,19 @@ test("install contract 13: disowning one harness leaves the project's agents blo
     // the file every harness can read, and CLAUDE.md importing it.
     for (const id of [others[0].id, SRC.id])
       apply(plan(proj, { harnesses: [id], home, root, env: noHostEnv(), surfaces: ["agents_block"] }));
-    assert.ok(holdsBlock(read(join(proj, "AGENTS.md"))), "precondition: the block is in the shared file");
+    assert.ok(read(join(proj, "AGENTS.md")).includes(BLOCK), "precondition: the block is in the shared file");
     assert.ok(read(join(proj, "CLAUDE.md")).includes("@AGENTS.md"), "precondition: CLAUDE.md imports it");
 
-    const other = victim === SRC ? others[0] : SRC;
     const u = plan(proj, { harnesses: [victim.id], mode: "uninstall", home, root, env: noHostEnv() });
     const item = u.items.find((i) => i.surface === "agents_block");
-    // The block stays and its record narrows to the harness still reading it:
-    // a rewrite of one line, never a removal. The third manifest installed
-    // nothing here and is not on the record, so it keeps nothing.
-    assert.equal(
-      item.action,
-      "replace-entry",
-      `${victim.id}: a bare uninstall must not take away a block another harness reads`,
-    );
+    assert.equal(item.action, "skip", `${victim.id}: a bare uninstall must not touch a block another harness reads`);
     assert.match(
       item.reason,
-      new RegExp(`read by ${other.id} too.*--surface agents_block`),
-      `${victim.id}: the keep names who it is for and how to force it`,
+      /read by another harness|--surface agents_block/,
+      `${victim.id}: the skip says why and how to force it`,
     );
     apply(u, { env: noHostEnv(), home });
-    assert.ok(holdsBlock(read(join(proj, "AGENTS.md"))), `${victim.id}: the block survived`);
-    assert.deepEqual(blockReaders(read(join(proj, "AGENTS.md"))), [other.id], `${victim.id}: recorded for it alone`);
+    assert.ok(read(join(proj, "AGENTS.md")).includes(BLOCK), `${victim.id}: the block survived`);
     assert.ok(read(join(proj, "CLAUDE.md")).includes("@AGENTS.md"), `${victim.id}: the import survived`);
   }
 });
@@ -1733,7 +1679,7 @@ test("install contract 13: the last harness still clears the block, and naming t
   // it exactly as it always has. This is the common case and must not change.
   const alone = project({ claude: "# Mine\n" });
   apply(plan(alone, { home, root, surfaces: ["agents_block"] }));
-  assert.ok(holdsBlock(read(join(alone, "CLAUDE.md"))));
+  assert.ok(read(join(alone, "CLAUDE.md")).includes(BLOCK));
   apply(plan(alone, { home, root, mode: "uninstall" }));
   assert.equal(read(join(alone, "CLAUDE.md")), "# Mine\n", "the user's prose is returned byte-for-byte");
 
@@ -2832,7 +2778,7 @@ test("install rule 5: a project uninstall removes the welcome marker and an empt
 // ─── One block item per run (the story "One run plans the agents block once,
 // and a bare uninstall selects every harness the project uses") ──────────
 
-import { SNAPSHOT, blockPlanTable, caseKey } from "./fixtures/block-plans.mjs";
+import { SNAPSHOT, blockPlanTable } from "./fixtures/block-plans.mjs";
 
 // The differences a single-harness plan may show against the branch-point
 // snapshot, and no others (rule 4):
@@ -2876,20 +2822,6 @@ function tolerated(want, got) {
           /points at a file this uninstall removes/.test(g.reason)
         ),
     );
-  // (c) A block the snapshot's copy wrote carries no record of who reads it,
-  // and the run that finds one adds itself: a skip becomes a replace-entry
-  // whose before and after are the same bytes but for the marker — which the
-  // scrub turns into the same placeholder, so `before === after` here IS the
-  // claim that nothing else changed. (The row's own reason is not the test:
-  // where the block is also deduplicated, the dedupe's words win.) Undone to
-  // the snapshot's skip; path, entry and surface still have to match it.
-  const recorded = undone.map((g) => {
-    if (g.surface !== "agents_block" || g.action !== "replace-entry" || g.before !== g.after) return g;
-    // eslint-disable-next-line no-unused-vars
-    const { before, after, ...rest } = g;
-    allowed.add("c");
-    return { ...rest, state: "ours-current", action: "skip", reason: null };
-  });
   const kept = new Set(
     got
       .filter(
@@ -2909,7 +2841,7 @@ function tolerated(want, got) {
     allowed.add("b");
     return false;
   });
-  return { want: expected, got: recorded, allowed: [...allowed].sort() };
+  return { want: expected, got: undone, allowed: [...allowed].sort() };
 }
 
 test("one block per run, one harness: single-harness block plans equal the branch-point snapshot but for rule 4's two differences", () => {
@@ -2926,24 +2858,8 @@ test("one block per run, one harness: single-harness block plans equal the branc
     assert.deepEqual(t.got, t.want, k);
     if (t.allowed.length) differs[k] = t.allowed;
   }
-  // (c) falls wherever an install finds a block ALREADY IN PLACE and has only
-  // its record to add: every seeded state the run does not move the block out
-  // of. Claude Code keeps one in CLAUDE.md where the others migrate it, so it
-  // has the one state more.
-  const inPlace = (id) => [
-    "block in AGENTS.md + import",
-    "block in AGENTS.md + CLAUDE.md holding only the import",
-    "block in both",
-    ...(id === SRC.id ? ["block in CLAUDE.md"] : []),
-  ];
-  const records = Object.fromEntries(
-    manifests().flatMap((m) =>
-      [null, ["agents_block"]].flatMap((n) => inPlace(m.id).map((st) => [caseKey(m.id, "install", n, st), ["c"]])),
-    ),
-  );
   // Where each applies, and nowhere else.
   assert.deepEqual(differs, {
-    ...records,
     [`${SRC.id} | uninstall | agents_block | block in AGENTS.md + import`]: ["a"],
     [`${SRC.id} | uninstall | agents_block | stale block`]: ["a"],
     [`${SRC.id} | uninstall | agents_block | block in AGENTS.md + CLAUDE.md holding only the import`]: ["a"],
@@ -2991,11 +2907,7 @@ test("one block per run: install of both harnesses on an empty project plans one
         what,
       );
       assert.equal(r.failed, null, `${what}: ${JSON.stringify(r.failed)}`);
-      assert.equal(
-        read(join(proj, "AGENTS.md")),
-        blockFor(...ids) + "\n",
-        `${what}: AGENTS.md holds exactly one block, recording the run that wrote it`,
-      );
+      assert.equal(read(join(proj, "AGENTS.md")), BLOCK + "\n", `${what}: AGENTS.md holds exactly one block`);
       assert.equal(read(join(proj, "CLAUDE.md")), "@AGENTS.md\n", `${what}: CLAUDE.md holds exactly the import line`);
       const again = plan(proj, { harnesses: ids, root: ROOT, home: h.home, env: h.env });
       assert.deepEqual(
@@ -3029,7 +2941,7 @@ test("one block per run, existing files: a user's CLAUDE.md, a block in CLAUDE.m
       [ids[0], "agents_block_import", "add", "CLAUDE.md"],
     ]);
     settle(prose, "prose in CLAUDE.md");
-    assert.equal(read(join(prose, "AGENTS.md")), blockFor(...ids) + "\n");
+    assert.equal(read(join(prose, "AGENTS.md")), BLOCK + "\n");
     assert.equal(read(join(prose, "CLAUDE.md")), "@AGENTS.md\n\n# Mine\n");
 
     // A Claude-only project with the block in CLAUDE.md: planned once, it
@@ -3049,18 +2961,17 @@ test("one block per run, existing files: a user's CLAUDE.md, a block in CLAUDE.m
       "@AGENTS.md\n\n# Mine\n",
     );
     settle(moved, "block in CLAUDE.md");
-    assert.equal(read(join(moved, "AGENTS.md")), blockFor(...ids) + "\n");
+    assert.equal(read(join(moved, "AGENTS.md")), BLOCK + "\n");
     assert.equal(read(join(moved, "CLAUDE.md")), "@AGENTS.md\n\n# Mine\n");
 
     // An AGENTS.md-only project: the block stays, and CLAUDE.md is created holding the import.
-    // Recorded for this run already — a project the same install left behind.
-    const agentsOnly = project({ bound: false, agents: blockFor(...ids) + "\n" });
+    const agentsOnly = project({ bound: false, agents: BLOCK + "\n" });
     assert.deepEqual(rowsOf(agentsOnly, blockRows(run(agentsOnly))), [
       [ids[0], "agents_block", "skip", "AGENTS.md"],
       [ids[0], "agents_block_import", "create", "CLAUDE.md"],
     ]);
     settle(agentsOnly, "AGENTS.md only");
-    assert.equal(read(join(agentsOnly, "AGENTS.md")), blockFor(...ids) + "\n");
+    assert.equal(read(join(agentsOnly, "AGENTS.md")), BLOCK + "\n");
     assert.equal(read(join(agentsOnly, "CLAUDE.md")), "@AGENTS.md\n");
   }
 });
@@ -3075,7 +2986,7 @@ function bothInstalled() {
     env,
     home,
   });
-  assert.equal(read(join(proj, "AGENTS.md")), blockFor(...BOTH.map((m) => m.id)) + "\n");
+  assert.equal(read(join(proj, "AGENTS.md")), BLOCK + "\n");
   assert.equal(read(join(proj, "CLAUDE.md")), "@AGENTS.md\n");
   return { proj, home, env };
 }
@@ -3288,7 +3199,7 @@ test("converge criterion 'The keep', two harnesses: on a fixture whose block sit
     !r.plan.items.some((i) => i.harness === SRC.id && ["registration", "exclusive"].includes(i.kind)),
     "no Claude Code row of its own",
   );
-  assert.equal(read(join(proj, "AGENTS.md")), blockFor(SRC.id, CODEX.id) + "\n");
+  assert.equal(read(join(proj, "AGENTS.md")), BLOCK + "\n");
   assert.equal(read(join(proj, "CLAUDE.md")), "@AGENTS.md\n\n# Mine\n");
   assert.equal(read(join(proj, STUB_LAUNCHER.file)), STUB_LAUNCHER.body, "the kept copy wrote its own");
   // Codex's rows are what they are under no channel.
@@ -3364,7 +3275,7 @@ test("one block per run, under keep: on an empty project with a git copy kept be
     [["statusline_launcher", "create", STUB_LAUNCHER.file]],
     "no agents_block or agents_block_import row",
   );
-  assert.equal(read(join(proj, "AGENTS.md")), blockFor(SRC.id, CODEX.id) + "\n", "AGENTS.md holds one block");
+  assert.equal(read(join(proj, "AGENTS.md")), BLOCK + "\n", "AGENTS.md holds one block");
   assert.equal(
     read(join(proj, "CLAUDE.md")),
     "@AGENTS.md\n",
@@ -3414,32 +3325,25 @@ test("one block per run, the roster: plan(…, { layout }) renders that layout's
     plan(proj, { harnesses: [SRC.id], home, root, surfaces: ["agents_block"], layout: "roster-test" }),
     "agents_block",
   );
-  assert.equal(
-    named.after,
-    withBlockReaders(renderAgentsBlock(TEMPLATE, roster), [SRC.id]) + "\n",
-    "the layout the run names",
-  );
+  assert.equal(named.after, renderAgentsBlock(TEMPLATE, roster) + "\n", "the layout the run names");
   const bound = item(plan(proj, { harnesses: [SRC.id], home, root, surfaces: ["agents_block"] }), "agents_block");
-  assert.equal(
-    bound.after,
-    withBlockReaders(renderAgentsBlock(TEMPLATE, engineering.agents), [SRC.id]) + "\n",
-    "no layout: the binding's",
-  );
+  assert.equal(bound.after, renderAgentsBlock(TEMPLATE, engineering.agents) + "\n", "no layout: the binding's");
   assert.notEqual(named.after, bound.after);
 });
 
-test("one block per run, uninstall of both: the block goes, because the project's own block records who it was written for; one harness alone keeps it and narrows the record; prose in AGENTS.md stays", async () => {
+test("one block per run, uninstall of both: the block stays while a third manifest reads AGENTS.md, one import removal, the emptied file deleted, DONE counts one; one harness alone keeps the block, and Codex's alone keeps Claude Code's bridge; prose in AGENTS.md stays", async () => {
   const ids = BOTH.map((m) => m.id);
-  // A third manifest reads AGENTS.md too (opencode, 2026-12-11), so the
-  // manifests' union can no longer answer "is anyone else still reading this".
-  // The block answers it itself: it records the harnesses it was installed
-  // for, and a run naming every one of them is the last run. The static union
-  // stays the answer for a block with no record — see the recordless case at
-  // the end, which is the only thing a clone of someone else's project has.
+  // Naming every harness the PROJECT uses is not naming every harness that
+  // reads AGENTS.md: a third manifest reads it too (opencode, 2026-12-11), and
+  // the shared-file rule is static manifest data — it cannot see that this
+  // project has never used that harness. So the block stays, with its reason
+  // and its way out, and the import goes with the file that held only it.
+  // What removes the block here is `--surface agents_block`, asserted below.
   const removed = [
-    [SRC.id, "agents_block", "remove", "AGENTS.md"],
+    [SRC.id, "agents_block", "skip", "AGENTS.md"],
     [SRC.id, "agents_block_import", "remove", "CLAUDE.md"],
   ];
+  // Only the import: DONE counts exactly that one.
   const a = bothInstalled();
   const chunks = [];
   const out = {
@@ -3458,26 +3362,29 @@ test("one block per run, uninstall of both: the block goes, because the project'
     ask: async () => "y",
   });
   assert.deepEqual(rowsOf(a.proj, blockRows(r.plan)), removed);
-  assert.ok(!existsSync(join(a.proj, "AGENTS.md")), "the block was all it held, and every harness on it is in the run");
+  assert.equal(read(join(a.proj, "AGENTS.md")), BLOCK + "\n", "the block another manifest reads stays");
+  assert.match(
+    item(r.plan, "agents_block").reason,
+    /read by another harness too .* --surface agents_block/,
+    item(r.plan, "agents_block").reason,
+  );
   assert.ok(!existsSync(join(a.proj, "CLAUDE.md")), "CLAUDE.md held only the import");
-  assert.match(chunks.join(""), /\nDone — 2 changes in /);
+  assert.match(chunks.join(""), /\nDone — 1 change in /);
 
-  // One harness of the two: the block stays FOR THE OTHER ONE, named, and its
-  // record drops the harness being uninstalled. The import stays too when it
-  // is the bridge of the harness left out — the file that harness reads by
-  // itself (rule 4: "leaves the block and the import in place"); the source
-  // harness's own uninstall still takes its own file's.
+  // One harness of the two: the block stays, with today's reason. The import
+  // stays too when it is the bridge of the harness left out — the file that
+  // harness reads by itself (rule 4: "leaves the block and the import in
+  // place"); the source harness's own uninstall still takes its own file's.
   for (const [m, claude] of [
     [CODEX, "@AGENTS.md\n"],
     [SRC, null],
   ]) {
-    const other = m === SRC ? CODEX : SRC;
     const b = bothInstalled();
     const narrowed = plan(b.proj, { harnesses: [m.id], mode: "uninstall", home: b.home, root: ROOT, env: b.env });
-    assert.equal(item(narrowed, "agents_block").action, "replace-entry", m.id);
+    assert.equal(item(narrowed, "agents_block").action, "skip", m.id);
     assert.equal(
       item(narrowed, "agents_block").reason,
-      `AGENTS.md is read by ${other.id} too — a per-harness uninstall leaves the project's block alone, and its record now names that harness alone. Remove it with --surface agents_block`,
+      "AGENTS.md is read by another harness too — a per-harness uninstall leaves the project's block alone. Remove it with --surface agents_block",
     );
     assert.equal(
       narrowed.items.filter((i) => i.surface === "agents_block_import").length,
@@ -3485,7 +3392,7 @@ test("one block per run, uninstall of both: the block goes, because the project'
       `${m.id}: ${JSON.stringify(blockRows(narrowed).map((i) => [i.surface, i.action, i.reason]))}`,
     );
     apply(narrowed, { env: b.env, home: b.home });
-    assert.equal(read(join(b.proj, "AGENTS.md")), blockFor(other.id) + "\n", `${m.id}: the block stays, for the other`);
+    assert.equal(read(join(b.proj, "AGENTS.md")), BLOCK + "\n", `${m.id}: the block stays`);
     if (claude === null)
       assert.ok(!existsSync(join(b.proj, "CLAUDE.md")), `${m.id}: its own CLAUDE.md, holding only the import, goes`);
     else
@@ -3494,61 +3401,16 @@ test("one block per run, uninstall of both: the block goes, because the project'
         claude,
         `${m.id}: the other harness's bridge to the kept block stays`,
       );
-
-    // AC: one at a time converges. The second uninstall finds a record of one
-    // harness, which it names — so the block goes, where keeping without
-    // narrowing would have left it there for ever.
-    const last = plan(b.proj, { harnesses: [other.id], mode: "uninstall", home: b.home, root: ROOT, env: b.env });
-    assert.equal(item(last, "agents_block").action, "remove", `${m.id} then ${other.id}: the last one clears it`);
-    apply(last, { env: b.env, home: b.home });
-    assert.ok(!existsSync(join(b.proj, "AGENTS.md")), `${m.id} then ${other.id}: nothing of ours is left`);
   }
 
-  // The hazard that killed the first attempt: installing one harness at a
-  // time records BOTH, so uninstalling one keeps the block for the other.
-  // This is where a gate on "the project uses that harness" deleted it.
-  const one = tmp("one-at-a-time"),
-    h1 = tmp("home");
-  const env1 = noHostEnv();
-  for (const id of [CODEX.id, SRC.id])
-    apply(plan(one, { harnesses: [id], home: h1, root: ROOT, env: env1, surfaces: ["agents_block"] }), {
-      env: env1,
-      home: h1,
-    });
-  assert.deepEqual(blockReaders(read(join(one, "AGENTS.md"))), [CODEX.id, SRC.id], "both, in the order installed");
-  apply(plan(one, { harnesses: [SRC.id], mode: "uninstall", home: h1, root: ROOT, env: env1 }), {
-    env: env1,
-    home: h1,
-  });
-  assert.deepEqual(blockReaders(read(join(one, "AGENTS.md"))), [CODEX.id], "kept for Codex, which never uninstalled");
-
-  // A block with no record — a clone of a project an older copy wrote, or a
-  // teammate's hand-written one. The manifests' union is the only sound upper
-  // bound on its readers, so the static rule answers, unchanged.
-  const clone = tmp("clone"),
-    h2 = tmp("home");
-  const env2 = noHostEnv();
-  writeFileSync(join(clone, "AGENTS.md"), BLOCK + "\n");
-  const named = plan(clone, { harnesses: ids, mode: "uninstall", home: h2, root: ROOT, env: env2 });
-  assert.equal(
-    item(named, "agents_block").action,
-    "skip",
-    "a third manifest names AGENTS.md, and nothing says it does not read it",
-  );
-  assert.match(item(named, "agents_block").reason, /read by another harness too/);
-  // A bare uninstall in that clone detects no harness at all, so there is no
-  // run to plan a block item for.
-  const bare = plan(clone, { mode: "uninstall", home: h2, root: ROOT, env: env2 });
-  assert.deepEqual(blockRows(bare), [], "nothing detected, nothing planned");
-
-  // The user's prose in AGENTS.md: the file stays, holding it, and the block
-  // goes — every harness recorded on it is in the run.
+  // The user's prose in AGENTS.md: the file stays, holding it — and holding
+  // the block too, which this run keeps for the manifest outside it.
   const c = bothInstalled();
   writeFileSync(join(c.proj, "AGENTS.md"), "# Agents\n\n" + read(join(c.proj, "AGENTS.md")));
   const u = plan(c.proj, { harnesses: ids, mode: "uninstall", home: c.home, root: ROOT, env: c.env });
   assert.deepEqual(rowsOf(c.proj, blockRows(u)), removed);
   apply(u, { env: c.env, home: c.home });
-  assert.equal(read(join(c.proj, "AGENTS.md")), "# Agents\n");
+  assert.equal(read(join(c.proj, "AGENTS.md")), "# Agents\n\n" + BLOCK + "\n");
   assert.ok(!existsSync(join(c.proj, "CLAUDE.md")), "CLAUDE.md held only the import");
 });
 
@@ -3596,16 +3458,13 @@ test("one block per run, release safety: the block in both CLAUDE.md and AGENTS.
     spawn: codexHost(h.home),
   });
   assert.deepEqual(r.plan.harnesses, [SRC.id, CODEX.id]);
-  // The surviving block is rewritten, not skipped: 0.29.2 recorded no readers,
-  // and this is the upgrade that gives a project one — both harnesses of the
-  // run, which is what a later uninstall of both now needs to remove it.
   assert.deepEqual(rowsOf(proj, blockRows(r.plan)), [
     [SRC.id, "agents_block", "remove", "CLAUDE.md"],
-    [SRC.id, "agents_block", "replace-entry", "AGENTS.md"],
+    [SRC.id, "agents_block", "skip", "AGENTS.md"],
   ]);
   assert.equal(item(r.plan, "agents_block").reason, "duplicate of the block in AGENTS.md; @AGENTS.md import added");
   assert.equal(r.failed, null, JSON.stringify(r.failed));
-  assert.equal(read(join(proj, "AGENTS.md")), blockFor(SRC.id, CODEX.id) + "\n", "one block, in AGENTS.md");
+  assert.equal(read(join(proj, "AGENTS.md")), BLOCK + "\n", "one block, in AGENTS.md");
   assert.equal(read(join(proj, "CLAUDE.md")), "@AGENTS.md\n", "CLAUDE.md imports it");
   const again = plan(proj, { root: ROOT, home: h.home, env: h.env, state: true });
   assert.deepEqual(again.harnesses, [SRC.id, CODEX.id]);
@@ -3705,27 +3564,27 @@ test("one block per run, rule 5: a bare uninstall selects by directory or state 
   );
 });
 
-test("one block per run, the critic's case: a bare uninstall of a Claude-only project a Codex session ran in keeps the block while a third manifest reads AGENTS.md, takes the import and Codex's welcome, leaves prose; --surface agents_block is the way out", async () => {
+test("one block per run, the critic's case: a bare uninstall of a Claude-only project a Codex session ran in takes the block, the import and Codex's welcome, and leaves prose; a narrowed run over the same block keeps it", async () => {
   const env = noHostEnv();
-  // The run names every harness the PROJECT uses. It does not name every
-  // harness that READS AGENTS.md — a third manifest does (opencode,
-  // 2026-12-11) — and the shared-file rule is static manifest data, so it
-  // cannot tell a harness this project never used from one it did. The block
-  // stays, with its reason and its way out; everything else the uninstall owns
-  // still goes. An import is taken only where it would dangle or where it is
-  // all its file holds: the first case's CLAUDE.md has prose and a target that
-  // survives, so it stays whole.
+  // A bare uninstall is "take projectstore out of this project", and the
+  // block is the project's: it goes, whatever other manifest names the file.
+  // It is also the only run that CAN take it — a harness whose one surface is
+  // the block (codex, opencode) leaves nothing in the project for detection
+  // to select it by, so no `--harness` run ever names every reader and the
+  // manifests' union never shrinks. The guard the 2026-09-09 defect bought is
+  // a NARROWED run's, and it is asserted below, unchanged.
+  // An import is taken only where it would dangle or where it is all its file
+  // holds — here the first case's AGENTS.md is deleted, so both apply.
   const cases = [
-    ["prose in CLAUDE.md", BLOCK + "\n", "@AGENTS.md\n\n# Mine\n", { "CLAUDE.md": "@AGENTS.md\n\n# Mine\n" }, []],
+    ["prose in CLAUDE.md", BLOCK + "\n", "@AGENTS.md\n\n# Mine\n", { "CLAUDE.md": "# Mine\n", "AGENTS.md": null }],
     [
       "prose in AGENTS.md",
       "# Agents\n\n" + BLOCK + "\n",
       "@AGENTS.md\n",
-      { "CLAUDE.md": null },
-      [[SRC.id, "agents_block_import", "remove", "CLAUDE.md"]],
+      { "CLAUDE.md": null, "AGENTS.md": "# Agents\n" },
     ],
   ];
-  for (const [what, agents, claude, after, imports] of cases) {
+  for (const [what, agents, claude, after] of cases) {
     const { proj, lp } = stateProject();
     writeFileSync(join(proj, "AGENTS.md"), agents);
     writeFileSync(join(proj, "CLAUDE.md"), claude);
@@ -3733,12 +3592,13 @@ test("one block per run, the critic's case: a bare uninstall of a Claude-only pr
     assert.deepEqual(r.plan.harnesses, [SRC.id, CODEX.id], what);
     assert.deepEqual(
       rowsOf(proj, blockRows(r.plan)),
-      [[SRC.id, "agents_block", "skip", "AGENTS.md"], ...imports],
+      [
+        [SRC.id, "agents_block", "remove", "AGENTS.md"],
+        [SRC.id, "agents_block_import", "remove", "CLAUDE.md"],
+      ],
       what,
     );
-    assert.match(item(r.plan, "agents_block").reason, /read by another harness too/, what);
     assert.equal(r.failed, null, what);
-    assert.equal(read(join(proj, "AGENTS.md")), agents, `${what}: the block and any prose beside it stay`);
     assert.equal(
       existsSync(lp.harnessState(CODEX.id)),
       false,
@@ -3748,30 +3608,34 @@ test("one block per run, the critic's case: a bare uninstall of a Claude-only pr
       if (text === null) assert.ok(!existsSync(join(proj, f)), `${what}: ${f} held only ours and is gone`);
       else assert.equal(read(join(proj, f)), text, `${what}: ${f} keeps the user's prose`);
     }
-    // Naming the surface is the confirmation, and it removes the block the
-    // bare run left: the way out the skip's own reason names.
-    const forced = await runVerb("uninstall", proj, {
-      root: ROOT,
-      home: tmp("home"),
-      env,
-      surfaces: ["agents_block"],
-      ask: async () => "y",
-    });
-    assert.equal(item(forced.plan, "agents_block").action, "remove", what);
-    assert.equal(
-      existsSync(join(proj, "AGENTS.md")),
-      agents.trim() !== BLOCK.trim(),
-      `${what}: only prose keeps the file`,
-    );
   }
-  // The same project without state/codex/: Claude Code alone, and the block
-  // stays — as it did with two manifests, for the same reason.
+  // The narrowed run over the same project: it disowns one harness and leaves
+  // the project to the rest, so the block stays while any other manifest
+  // names its file — with its reason and its way out. This is the 2026-09-09
+  // guard, and it is the branch the static manifest rule exists for.
   const today = project({ bound: false, agents: BLOCK + "\n", claude: "@AGENTS.md\n\n# Mine\n" });
-  const t = await runVerb("uninstall", today, { root: ROOT, home: tmp("home"), env, ask: async () => "y" });
+  const t = await runVerb("uninstall", today, {
+    harnesses: [SRC.id],
+    root: ROOT,
+    home: tmp("home"),
+    env,
+    ask: async () => "y",
+  });
   assert.deepEqual(t.plan.harnesses, [SRC.id]);
   assert.equal(item(t.plan, "agents_block").action, "skip");
   assert.match(item(t.plan, "agents_block").reason, /read by another harness too/);
   assert.equal(read(join(today, "AGENTS.md")), BLOCK + "\n");
+  // And the way out that reason names removes it.
+  const forced = await runVerb("uninstall", today, {
+    harnesses: [SRC.id],
+    root: ROOT,
+    home: tmp("home"),
+    env,
+    surfaces: ["agents_block"],
+    ask: async () => "y",
+  });
+  assert.equal(item(forced.plan, "agents_block").action, "remove");
+  assert.ok(!existsSync(join(today, "AGENTS.md")), "the file held only the block");
 });
 
 test("one block per run, rule 5: a state directory makes Codex used — doctor --install warns about a block in CLAUDE.md, and the bare upgrade's plan migrates it", async () => {

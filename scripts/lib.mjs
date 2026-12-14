@@ -1628,50 +1628,6 @@ export function findAgentsBlock(text) {
   };
 }
 
-// The harnesses an installed block was written for, carried by the open
-// marker itself: the block is the only evidence a harness reads it, and the
-// binding cannot hold it (LAYOUT.gitignore keeps projectstore.json out of the
-// commit, so a clone would read no record at all). A token inside the marker,
-// not a new marker version: AGENTS_BLOCK_OPEN_SRC already admits trailing
-// text, so every copy ever shipped reads a block carrying one as the same v5.
-const BLOCK_READERS_SRC = String.raw`\s*\breaders=[^\s>]*`;
-
-// The record, or null when the marker carries none — a block written before
-// this story, or by a copy that does not record. Null is never "nobody": the
-// readers of a recordless block are unknown, and the caller falls back to the
-// manifests' union rather than guessing.
-export function blockReaders(text) {
-  const m = new RegExp(AGENTS_BLOCK_OPEN_SRC).exec(String(text ?? ""));
-  if (!m) return null;
-  const r = new RegExp(BLOCK_READERS_SRC).exec(m[0]);
-  if (!r) return null;
-  const ids = r[0]
-    .split("=")[1]
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return ids.length ? ids : null;
-}
-
-// The same block with the record set to `ids`, first occurrence wins the
-// order so an install appends what it adds. An empty list takes the token
-// out again, which keeps this the inverse of blockReaders at every input.
-// Only the open marker is touched; the body is the caller's to render.
-export function withBlockReaders(block, ids) {
-  const base = String(block ?? "");
-  const m = new RegExp(AGENTS_BLOCK_OPEN_SRC).exec(base);
-  if (!m) return base;
-  const seen = [];
-  for (const id of ids || []) if (id && !seen.includes(id)) seen.push(id);
-  // The version the open regex just captured, so the marker's grammar stays
-  // in AGENTS_BLOCK_OPEN_SRC and is not written out a second time here.
-  const mark = `projectstore:agents v${m[1]}`;
-  const marker = m[0]
-    .replace(new RegExp(BLOCK_READERS_SRC), "")
-    .replace(mark, seen.length ? `${mark} readers=${seen.join(",")}` : mark);
-  return base.slice(0, m.index) + marker + base.slice(m.index + m[0].length);
-}
-
 // Whether `text` holds `line` as a line of its own, trimmed and exact — the
 // installer's match for the `@<file>` import, so `@./AGENTS.md` reads as
 // absent to install and doctor alike.

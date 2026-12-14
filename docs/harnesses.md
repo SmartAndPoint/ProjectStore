@@ -40,9 +40,22 @@ Every other harness is generated from them. Exactly one manifest may say
 `source_layout: true`, which is what keeps "the original" a single place.
 
 Config lives in `<project>/.projectstore/`, harness-neutral, shared by every
-harness in the project. The per-harness half — the agents block, which carries
-model names and those are harness-specific — is
+harness in the project. The per-harness half — model names and effort levels,
+which are harness-specific — is
 `<project>/.projectstore/harness/claude-code.json`.
+
+The one file several harnesses share is the agents block, in `AGENTS.md` or
+`CLAUDE.md`, written once per run. A **bare** uninstall removes it: that run
+is the project's own, and so is the block. An `--harness` run disowns one
+harness and leaves the project to the rest, so it keeps a block whose file any
+other manifest names — `--surface agents_block` is the way to remove it from a
+narrowed run. There is no middle answer, because there is nothing to read it
+from: a harness whose only project-local surface IS the block (Codex,
+opencode) leaves nothing for detection to find, so no narrowed run can know
+whether this project uses it. Recording the readers inside the block was built
+and measured on 2026-12-14 and dropped: a record names who *installed*, never
+who *reads*, and the first single-harness install over a block written before
+it narrowed the readership to one harness.
 
 ## Codex
 
@@ -203,7 +216,8 @@ filesystem rather than the client's.
 
 Nothing is shared that could collide. The binding
 (`<project>/.projectstore/projectstore.json`) is harness-neutral and one file;
-the agents block is per harness; the session state is keyed by harness id. Two
+the agents block is the project's, written once for the whole run; the
+session state is keyed by harness id. Two
 harnesses in one project write two overlays and neither disturbs the other.
 
 Within one machine, run them in separate **git worktrees** over the same

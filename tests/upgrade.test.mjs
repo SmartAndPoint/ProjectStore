@@ -45,8 +45,6 @@ import {
   renderStatusLineLauncher,
   statusLineLauncherPath,
   renderAgentsBlock,
-  withBlockReaders,
-  findAgentsBlock,
   syncStatusLine,
   LAUNCHER_HEADER,
   layoutPaths,
@@ -78,8 +76,6 @@ const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).ver
 const TPL_027 = readFileSync(join(ROOT, "tests", "fixtures", "statusline-launcher-0.27.1.txt"), "utf8");
 const TEMPLATE = readFileSync(join(ROOT, "templates", "claude-md-block.md.tmpl"), "utf8");
 const BLOCK = renderAgentsBlock(TEMPLATE, null);
-// What a run writes: the same block, recording the harnesses it was written for.
-const blockFor = (...ids) => withBlockReaders(BLOCK, ids);
 const read = (p) => readFileSync(p, "utf8");
 // The fake home is a real path: isPluginCacheRoot compares the bin's own root
 // (realpath'd by ESM) with <home>/plugins/cache as given first, then as real
@@ -302,14 +298,8 @@ test("upgrade: the first 0.28 session touches nothing of ours, names the one pen
     "the entry is re-pointed",
   );
   const after = snapshot(proj, vault);
-  // The block is the third file the upgrade writes, and it writes one line of
-  // it: a 0.28 block records no readers, and this run adds the harness it is
-  // upgrading. Asserted as exactly that — the body byte-identical.
-  const blockFile = join(proj, "AGENTS.md");
-  assert.equal(withBlockReaders(after[blockFile], []), before[blockFile], "the block changed in its marker alone");
-  assert.equal(findAgentsBlock(after[blockFile]).block, blockFor(SRC.id), "and the marker now records this harness");
   for (const [f, text] of Object.entries(before))
-    if (f !== lp.legacy.launcher && f !== join(proj, CFG_DIR, "settings.local.json") && f !== blockFile)
+    if (f !== lp.legacy.launcher && f !== join(proj, CFG_DIR, "settings.local.json"))
       assert.equal(after[f], text, `${f} untouched by upgrade`);
   const doc2 = JSON.parse(
     bin(root, installEnv(home, root, proj), ["doctor", "--json", "--install", "--project", proj]).stdout,
@@ -749,7 +739,7 @@ test("upgrade: a wrapped block marker and a hand-edited block are named, never d
     proj,
   ]);
   assert.equal(fix.status, 0, fix.stderr + fix.stdout);
-  assert.equal(read(join(proj, "AGENTS.md")), blockFor(SRC.id) + "\n", "one block, the template's");
+  assert.equal(read(join(proj, "AGENTS.md")), BLOCK + "\n", "one block, the template's");
 });
 
 test("upgrade rollback (rewritten for the layout move): 0.28 cannot fill 0.27.1's template; forward moves the launcher; a 0.27.1 re-bind makes two bindings, which install and upgrade refuse and uninstall does not; forward again is a no-op", async () => {

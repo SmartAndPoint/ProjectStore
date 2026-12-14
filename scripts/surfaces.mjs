@@ -37,8 +37,6 @@ import {
   isHostInstallRoot,
   desiredStatusLineCommand,
   findAgentsBlock,
-  blockReaders,
-  withBlockReaders,
   agentsBlockVersion,
   newerBlockWords,
   isNewerBlock,
@@ -107,15 +105,10 @@ export function isOurFile(text) {
 // run names more than one: the migration reason then names the one whose
 // files lack the block's file, rather than the harness whose surface `s` is
 // (the story "One run plans the agents block once…", rules 1 and 3).
-// `writtenFor` is the run's harness ids, which the render records in the
-// block's own marker so a later uninstall knows who reads it. Union, never
-// replacement: `--harness codex` then `--harness claude-code` records both,
-// and a run that names none (doctor, `agents status`) records what is there
-// already, so reading the block never makes it stale.
 export function analyseBlock(
   projectDir,
   s,
-  { root = pluginRoot(), manifestDir = MANIFEST_DIR, layout = null, readers = null, writtenFor = [] } = {},
+  { root = pluginRoot(), manifestDir = MANIFEST_DIR, layout = null, readers = null } = {},
 ) {
   const files = s.files || ["AGENTS.md", "CLAUDE.md"];
   const PREFERRED = files[0],
@@ -152,7 +145,6 @@ export function analyseBlock(
     version: null,
     desired: null,
     current: null,
-    recorded: null,
     state: "ours-absent",
     reason: null,
     refusal: null,
@@ -193,9 +185,8 @@ export function analyseBlock(
       roster = null;
     }
   }
+  a.desired = renderAgentsBlock(tmpl.text, roster);
   a.current = withBlock.find((e) => e.file === preferred.file) || withBlock[0] || null;
-  a.recorded = blockReaders(a.current?.block?.block ?? null);
-  a.desired = withBlockReaders(renderAgentsBlock(tmpl.text, roster), [...(a.recorded || []), ...writtenFor]);
   a.duplicates = withBlock.filter((e) => e !== a.current);
   if (!a.current) return { ...a, state: "ours-absent" };
   // A marker above this copy's template is never rendered down (the install
@@ -239,24 +230,13 @@ export function analyseBlock(
     };
   if (a.newer) return { ...a, state: "ours-newer", reason: `${words}: left as it is` };
   if (a.current.block.v === a.version && a.current.block.block === a.desired) return { ...a, state: "ours-current" };
-  // The run adds itself to the record and nothing else differs: the block a
-  // project already had is current in every byte but the marker, and saying
-  // "content differs from the current source" over it would be true and
-  // useless. This is how a block written before the record was invented gets
-  // one — once, on the next install.
-  const recordOnly =
-    a.current.block.v === a.version && a.current.block.block === withBlockReaders(a.desired, a.recorded || []);
   return {
     ...a,
     state: "ours-stale",
     reason:
       a.current.block.v !== a.version
         ? `v${a.current.block.v} → v${a.version}`
-        : recordOnly
-          ? `unchanged but for the record of who reads it, which this run adds ${writtenFor
-              .filter((id) => !(a.recorded || []).includes(id))
-              .join(", ")} to`
-          : "content differs from the current source",
+        : "content differs from the current source",
   };
 }
 

@@ -1829,6 +1829,9 @@ export function plan(
           harness: owner,
           run: blockRun,
           readers,
+          // Whether the run NAMED its harnesses: a bare uninstall is the
+          // project's own, and takes the project's block with it.
+          named: out.named,
           layout,
           surfaces: surfaces || [],
           takesSurface,
