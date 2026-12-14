@@ -36,6 +36,8 @@ import {
   importsLine,
   layoutPaths,
   newerBlockWords,
+  blockReaders,
+  withBlockReaders,
 } from "./lib.mjs";
 
 export function rel(projectDir, p) {
@@ -148,6 +150,14 @@ export function planAgentsBlock(ctx, key, s) {
     // file another harness reads is silent breakage. `--surface agents_block`
     // still removes it, which is the confirmation the gate asks for
     // everywhere else.
+    //
+    // That is the answer where the block says nothing about who reads it. A
+    // block this copy wrote names them in its own marker, and then the rule
+    // is the project's own evidence rather than the manifests' union: the
+    // block goes once every harness recorded on it is in the run, and the
+    // record drops the run's harnesses otherwise. Narrowing is what makes
+    // one-at-a-time uninstalls converge — "every recorded reader is in the
+    // run" alone never becomes true for a record the run cannot shrink.
     const inRun = new Set(run.map((m) => m?.id));
     const outside = [...loadHarnesses().values()].filter((m) => !inRun.has(m.id));
     const alsoRead = (file) => outside.some((m) => (agentsBlockRow(m)?.[1].files || []).includes(file));
@@ -155,7 +165,27 @@ export function planAgentsBlock(ctx, key, s) {
       // Naming the surface removes it regardless: `--surface agents_block`
       // is the confirmation without a terminal, and a terminal is asked
       // (contract 9 as amended 2026-10-04).
-      if (!(ctx.surfaces || []).includes(key) && alsoRead(e.file)) {
+      const named = (ctx.surfaces || []).includes(key);
+      // A recorded id this copy has never heard of — a harness from a
+      // teammate's commit — is a reader like any other: it keeps the block,
+      // which is the same conservatism as having no record at all.
+      const recorded = blockReaders(e.block.block);
+      const left = recorded ? recorded.filter((id) => !inRun.has(id)) : null;
+      if (!named && left && left.length) {
+        items.push({
+          surface: key,
+          kind: "shared",
+          path: e.path,
+          entry: `projectstore:agents v${e.block.v}`,
+          state: "ours-stale",
+          action: "replace-entry",
+          reason: `${e.file} is read by ${left.join(", ")} too — a per-harness uninstall leaves the project's block alone, and its record now names ${left.length > 1 ? "those harnesses" : "that harness"} alone. Remove it with --surface ${key}`,
+          before: e.text,
+          after: replaceAgentsBlock(e.text, withBlockReaders(e.block.block, left)),
+        });
+        continue;
+      }
+      if (!named && !recorded && alsoRead(e.file)) {
         items.push({
           surface: key,
           kind: "shared",
@@ -208,8 +238,13 @@ export function planAgentsBlock(ctx, key, s) {
     const blockGone = new Set(
       items.filter((i) => i.action === "remove" && i.surface === key).map((i) => rel(projectDir, i.path)),
     );
+    // Kept is "the file still holds the block after this run", not "the row
+    // was a skip": a keep that narrows the record is a replace-entry, and
+    // reading it as gone takes out the bridge the kept block is reached by.
     const blockKept = new Set(
-      items.filter((i) => i.action === "skip" && i.surface === key).map((i) => rel(projectDir, i.path)),
+      items
+        .filter((i) => i.surface === key && ["skip", "replace-entry"].includes(i.action))
+        .map((i) => rel(projectDir, i.path)),
     );
     const outsideNatives = new Set(outside.map((m) => agentsBlockRow(m)?.[1].reads_natively).filter(Boolean));
     const union = [...new Set([...loadHarnesses().values()].flatMap((m) => m.surfaces?.agents_block?.files || []))];
