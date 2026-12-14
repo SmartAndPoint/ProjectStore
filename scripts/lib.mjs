@@ -1663,9 +1663,12 @@ export function withBlockReaders(block, ids) {
   if (!m) return base;
   const seen = [];
   for (const id of ids || []) if (id && !seen.includes(id)) seen.push(id);
+  // The version the open regex just captured, so the marker's grammar stays
+  // in AGENTS_BLOCK_OPEN_SRC and is not written out a second time here.
+  const mark = `projectstore:agents v${m[1]}`;
   const marker = m[0]
     .replace(new RegExp(BLOCK_READERS_SRC), "")
-    .replace(/projectstore:agents v\d+/, (v) => (seen.length ? `${v} readers=${seen.join(",")}` : v));
+    .replace(mark, seen.length ? `${mark} readers=${seen.join(",")}` : mark);
   return base.slice(0, m.index) + marker + base.slice(m.index + m[0].length);
 }
 

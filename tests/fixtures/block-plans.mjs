@@ -35,7 +35,13 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadHarnesses } from "../../scripts/harness.mjs";
 import { plan } from "../../scripts/install-harness.mjs";
-import { renderAgentsBlock, agentsBlockVersion, agentsBlockTemplatePath, loadLayout } from "../../scripts/lib.mjs";
+import {
+  renderAgentsBlock,
+  agentsBlockVersion,
+  agentsBlockTemplatePath,
+  loadLayout,
+  withBlockReaders,
+} from "../../scripts/lib.mjs";
 import { fakeInstall, noHostEnv } from "./install.mjs";
 import { writeBinding } from "./vault.mjs";
 
@@ -122,6 +128,11 @@ export function blockPlanTable({ planFn = plan } = {}) {
             JSON.stringify(p.items.filter((i) => i.surface === "agents_block" || i.surface === "agents_block_import")),
           );
           out[caseKey(m.id, mode, surfaces, state)] = scrub(items, [
+            // The block as this run writes it: the same bytes but for the
+            // record of who reads it, which is this table's one harness. A
+            // placeholder like the body it is part of — the row still shows
+            // the ACTION the record costs, which is what the snapshot pins.
+            [withBlockReaders(texts.block, [m.id]), "<block>"],
             [texts.block, "<block>"],
             [texts.stale, "<stale-block>"],
             [real(root), "<root>"],

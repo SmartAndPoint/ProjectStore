@@ -57,7 +57,14 @@ export function inside(dir, parent) {
 export function planAgentsBlock(ctx, key, s) {
   const { projectDir, mode, root } = ctx;
   const run = ctx.run || [ctx.harness];
-  const a = analyseBlock(projectDir, s, { root, layout: ctx.layout || null, readers: ctx.readers || null });
+  const a = analyseBlock(projectDir, s, {
+    root,
+    layout: ctx.layout || null,
+    readers: ctx.readers || null,
+    // An install records the run as readers of the block it writes; an
+    // uninstall renders nothing, and narrows the record below.
+    writtenFor: mode === "uninstall" ? [] : run.map((m) => m?.id).filter(Boolean),
+  });
   const { withBlock, preferred, importLine, FALLBACK } = a;
   const items = [];
   if (a.refusal)
@@ -347,10 +354,9 @@ export function planAgentsBlock(ctx, key, s) {
       entry,
       state: "ours-stale",
       action: "replace-entry",
-      reason:
-        current.block.v !== a.version
-          ? `v${current.block.v} → v${a.version}`
-          : "content differs from the current source",
+      // analyseBlock reached the same branch by the same tests; its words are
+      // the ones doctor says, and saying them twice is how they drift.
+      reason: a.reason,
       before: current.text,
       after: replaceAgentsBlock(current.text, a.desired),
     });
