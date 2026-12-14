@@ -71,6 +71,8 @@ import {
   findAgentsBlock,
   renderAgentsBlock,
   agentsBlockVersion,
+  blockReaders,
+  withBlockReaders,
   syncStatusLine,
   stateDir,
   sessionStatePath,
@@ -457,6 +459,29 @@ test("install: a dev checkout wires the plugin script directly and plans no laun
 });
 
 // ─── The block (contract 6, ADR-002) ────────────────────────────────────
+
+test("the block records its readers in its own marker: a round trip, a recordless block reading null, and every other byte kept", () => {
+  // The record has to survive a clone, so it rides in the artifact rather than
+  // the binding (LAYOUT.gitignore keeps projectstore.json out of the commit).
+  const one = withBlockReaders(BLOCK, ["codex", "claude-code"]);
+  assert.deepEqual(blockReaders(one), ["codex", "claude-code"], "the order a run added them in");
+  assert.equal(
+    one.slice(one.indexOf("\n")),
+    BLOCK.slice(BLOCK.indexOf("\n")),
+    "only the open marker is touched — the body is byte-identical",
+  );
+  assert.equal(findAgentsBlock(one).v, VERSION, "no version bump: every copy ever shipped reads it as this v");
+  assert.equal(findAgentsBlock(one).block, one, "and the parser still spans exactly the block");
+
+  assert.equal(blockReaders(BLOCK), null, "a block written before this story records nothing");
+  assert.equal(blockReaders("# no block here"), null);
+  assert.deepEqual(blockReaders(withBlockReaders(one, ["codex"])), ["codex"], "narrowing rewrites the record");
+  assert.equal(withBlockReaders(one, []), BLOCK, "an empty list takes the token out again — the exact inverse");
+  assert.deepEqual(blockReaders(withBlockReaders(one, ["codex", "codex"])), ["codex"], "a repeat is recorded once");
+  // A teammate's commit can name a harness this copy has never heard of. It
+  // is a reader like any other; nothing here filters by the known manifests.
+  assert.deepEqual(blockReaders(withBlockReaders(BLOCK, ["from-the-future"])), ["from-the-future"]);
+});
 
 // [install#6]
 test("install contract 6: a current block is skipped, a stale one is replaced in place with the user's prose byte-identical", () => {
