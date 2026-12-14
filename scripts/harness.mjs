@@ -376,6 +376,13 @@ export function commonBlockFiles(manifests) {
   return lists[0].filter((f) => lists.every((l) => l.includes(f)));
 }
 
+// Every file any of these manifests names for the block, once each. The upper
+// bound of where a block of ours can be: LOOKING for it is this list's
+// question, where WRITING it is commonBlockFiles'.
+export function blockFileUnion(manifests) {
+  return [...new Set(manifests.flatMap((m) => agentsBlockRow(m)?.[1].files || []))];
+}
+
 // A manifest's agents-block row as [key, surface], or null: found by its
 // format, as the installer's handlers are keyed, never by the key's name.
 export function agentsBlockRow(manifest) {

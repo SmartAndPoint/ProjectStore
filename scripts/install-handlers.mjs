@@ -23,7 +23,7 @@
 
 import { existsSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
-import { loadHarnesses, packageCommand, agentsBlockRow } from "./harness.mjs";
+import { loadHarnesses, packageCommand, agentsBlockRow, blockFileUnion } from "./harness.mjs";
 import { FOREIGN_TEXT } from "./provenance.mjs";
 import { analyseBlock, analyseJsonEntry, analyseStampedFile, readText } from "./surfaces.mjs";
 import { bindPlanSteps } from "./binding.mjs";
@@ -223,7 +223,7 @@ export function planAgentsBlock(ctx, key, s) {
       items.filter((i) => i.action === "skip" && i.surface === key).map((i) => rel(projectDir, i.path)),
     );
     const outsideNatives = new Set(outside.map((m) => agentsBlockRow(m)?.[1].reads_natively).filter(Boolean));
-    const union = [...new Set([...loadHarnesses().values()].flatMap((m) => m.surfaces?.agents_block?.files || []))];
+    const union = blockFileUnion([...loadHarnesses().values()]);
     for (const file of union) {
       if (blockGone.has(file)) continue;
       const e = readText(join(projectDir, file));

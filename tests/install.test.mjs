@@ -3586,6 +3586,29 @@ test("one block per run, rule 5: a bare uninstall selects by directory or state 
   );
 });
 
+test("one block per run, rule 5: a bare uninstall of a project whose only trace is the block selects every harness that reads it — nothing to detect, and the block still goes", async () => {
+  const env = noHostEnv();
+  const proj = mkdtempSync(join(tmpdir(), "ps-block-only-"));
+  writeBinding(proj, JSON.stringify({ vault_path: "/tmp/nowhere", layout: "engineering" }));
+  writeFileSync(join(proj, "AGENTS.md"), BLOCK + "\n");
+  writeFileSync(join(proj, "CLAUDE.md"), "@AGENTS.md\n");
+  const r = await runVerb("uninstall", proj, { root: ROOT, home: tmp("home"), env, ask: async () => "y" });
+  assert.equal(r.failed, null);
+  assert.deepEqual(r.plan.detected, [], "no harness directory and no state directory to select by");
+  assert.equal(r.plan.named, false, "and nothing was named: the gate still asks");
+  assert.deepEqual(rowsOf(proj, writesOf(r.plan)), [
+    [SRC.id, "agents_block", "remove", "AGENTS.md"],
+    [SRC.id, "agents_block_import", "remove", "CLAUDE.md"],
+  ]);
+  assert.ok(!existsSync(join(proj, "AGENTS.md")), "the file held only the block");
+  assert.ok(!existsSync(join(proj, "CLAUDE.md")), "and only the import");
+  // Converges: with the block gone there is nothing left to find, so the
+  // second run writes nothing and says what it would need.
+  const again = await runVerb("uninstall", proj, { root: ROOT, home: tmp("home"), env, ask: async () => "y" });
+  assert.deepEqual(writesOf(again.plan), []);
+  assert.match(again.plan.refusals[0], /^No harness detected in /);
+});
+
 test("one block per run, the critic's case: a bare uninstall of a Claude-only project a Codex session ran in takes the block, the import and Codex's welcome, and leaves prose; a narrowed run over the same block keeps it", async () => {
   const env = noHostEnv();
   // A bare uninstall is "take projectstore out of this project", and the

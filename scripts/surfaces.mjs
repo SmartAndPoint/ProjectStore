@@ -28,7 +28,15 @@
 import { readFileSync, existsSync, realpathSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
-import { loadHarnesses, harnessIds, detectHarnesses, sourceHarness, harnessHome, MANIFEST_DIR } from "./harness.mjs";
+import {
+  loadHarnesses,
+  harnessIds,
+  detectHarnesses,
+  sourceHarness,
+  harnessHome,
+  blockFileUnion,
+  MANIFEST_DIR,
+} from "./harness.mjs";
 import { stamp, deriveState, parseProvenance, sourceHash, STALE, STALE_TEXT, FOREIGN_TEXT } from "./provenance.mjs";
 import {
   pluginRoot,
@@ -101,6 +109,17 @@ export function isOurFile(text) {
 
 // ─── markdown-block: the ADR-002 block ─────────────────────────────────
 
+// The project's files that hold a block of ours, across every file any
+// manifest names: "does this project hold our block", asked once. A harness
+// whose only surface IS the block leaves no other trace, so this is the only
+// signal a bare uninstall has for it.
+export function projectBlockFiles(projectDir, { dir = MANIFEST_DIR } = {}) {
+  return blockFileUnion([...loadHarnesses(dir).values()]).filter((f) => {
+    const e = readText(join(projectDir, f));
+    return e.text !== null && findAgentsBlock(e.text);
+  });
+}
+
 // `layout` names the roster the run leaves (a layout name; the binding's when
 // null). `readers` is a run's harnesses as [{ display, files }], passed when a
 // run names more than one: the migration reason then names the one whose
@@ -122,9 +141,7 @@ export function analyseBlock(
   // state — while the write target stays this manifest's own preference.
   const scan = [
     ...files,
-    ...[...loadHarnesses(manifestDir).values()]
-      .flatMap((m) => m.surfaces?.agents_block?.files || [])
-      .filter((f) => !files.includes(f)),
+    ...blockFileUnion([...loadHarnesses(manifestDir).values()]).filter((f) => !files.includes(f)),
   ];
   const found = scan
     .map((f) => ({ file: f, path: join(projectDir, f), ...readText(join(projectDir, f)) }))

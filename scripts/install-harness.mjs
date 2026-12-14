@@ -147,6 +147,7 @@ import {
   registrationRenderRoot,
   registrationPaths,
   payloadOrigin,
+  projectBlockFiles,
 } from "./surfaces.mjs";
 import { payloadFiles, renderPortableCatalog } from "./portable-registration.mjs";
 import {
@@ -1583,7 +1584,17 @@ export function plan(
   projectDir = resolve(projectDir);
   const detected = detectHarnesses(projectDir, { state });
   const named = harnesses.filter(Boolean);
-  const ids = named.length ? named : detected.map((d) => d.id);
+  // A bare uninstall of a project whose only trace is the block: `install
+  // --harness codex|opencode` writes no harness directory and no state
+  // directory, so detection has nothing to see — and the bare run is the one
+  // run that may take the block (planAgentsBlock, `whole`). Selecting every
+  // harness that has a block row leaves the block's removal planned and every
+  // other surface an absent skip. `named` stays false, so the gate still asks.
+  const blockOnly =
+    mode === "uninstall" && !named.length && !detected.length && projectBlockFiles(projectDir).length
+      ? harnessIds().filter((id) => agentsBlockRow(loadHarness(id)))
+      : [];
+  const ids = named.length ? named : detected.length ? detected.map((d) => d.id) : blockOnly;
   const out = {
     projectDir,
     mode,
