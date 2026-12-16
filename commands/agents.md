@@ -191,5 +191,6 @@ path, at the cost of applying to every subagent on the machine.
   `<!-- projectstore:agents -->` markers by hand. From a terminal in the
   project, the package's bare `uninstall` removes the block too. A one-harness
   `--harness` run keeps a block in `AGENTS.md` that another harness still
-  reads; `uninstall --surface agents_block` removes it outright.
+  reads — that run disowns one harness and leaves the project to the rest;
+  `uninstall --surface agents_block` removes it outright.
 - Never write any file without AskUserQuestion approval.

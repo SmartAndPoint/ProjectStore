@@ -95,7 +95,7 @@ Edits made through the shell are not seen; a Read of the story sets the pointer.
 ### Before a vault commit: whose edits are in a file
 
 Outside the dashboard's page, ProjectStore never commits. (The page commits a
-story's move, handover or reorder, a text saved in its editor, and a new initiative, epic or
+story's move, assignee, handover or reorder, a text saved in its editor, and a new initiative, epic or
 story in a clone of the vault of its own, on a branch of its own, and
 the change reaches the vault only through a pull request a person merges.) Each
 session commits its own vault work, a whole
@@ -113,7 +113,7 @@ by hash (a file over 512 KiB, and anything past 64 MiB a session, keeps its
 hashes only). The tool hooks write it for `Edit`, `Write`, `MultiEdit` and
 `NotebookEdit`: PreToolUse stores the file as it is, keyed by the call's
 `tool_use_id`, and PostToolUse appends the event. The plugin's own writers add
-to it too (`move`, `handover`, `assign`, `groom`, the epic row, `configure`'s vault settings, `guide eject`),
+to it too (`move`, `handover`, `assign`, `priority`, `groom`, the epic row, `configure`'s vault settings, `guide eject`),
 and the story close brackets the clerk's copy, which no hook sees, with
 `session snapshot <story> --for <scratch>` before the spawn and
 `session record <story> --from <scratch>` after it. Derived views are not
@@ -281,6 +281,15 @@ resistance. v0.13 makes that safe instead of forbidden:
   is a git repository it reads `git worktree list`, `git merge-base` and
   `git cat-file` first, and leaves alone a story a linked worktree's branch
   changed.
+- **The merge record** is one line under a done story's Final Summary that
+  says where its code landed: `Merged: <url> …`, the line `follow` writes when
+  it closes a story at a merge; `Found on <ref> …`; or
+  `No merge record: <reason>`, written by a person. When the vault sets
+  `merge_record_since` (`configure --set merge_record_since=<YYYY-MM-DD|now|->`),
+  doctor warns on each done story closed since that day with no such line, and
+  names the line to add by hand. Stories closed before the day are not checked, so
+  an older vault stays quiet. The check reads only the vault's files, no git
+  and no `gh`, and it never stops a close.
 - **`handover`** gives one person's open stories to another:
   `handover --from <name> --to <name> --reason "<why>"`, or one story with
   `--story <EPIC>/<id>`. Open means neither done nor set aside, so planned,
@@ -307,6 +316,13 @@ resistance. v0.13 makes that safe instead of forbidden:
   writer, and moves no status, no stamp, no `updated` and no review mark.
   It is not a reservation: the plan gate still makes the person who starts
   the work its assignee. It has no MCP tool.
+- **`priority`** sets one story's or one epic's priority:
+  `priority story <EPIC>/<id> <p>` or `priority epic <EPIC-ID> <p>`, `<p>` being
+  `p` and digits. It writes the `priority:` line and the Priority row of the
+  file's table through the same read-again writer, and moves no date, no
+  Status log and no review mark, as `rank` does; it then refreshes the
+  derived views, since the board shows the priority. An initiative's priority
+  is `initiative <id> --priority`. It has no MCP tool.
 - **`groom`** is the weekly grooming pass. Every ToDo story whose age in
   status meets `flow.age_days.todo` goes back to `planned`, with one Status
   log line, `status: todo → planned — groomed: in ToDo for <n> days (groom)`,

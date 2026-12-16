@@ -15,6 +15,7 @@ This page says which harnesses exist, how far each one is trusted, and what
 |---|---|---|---|---|
 | Claude Code | `claude-code` | **supported** | 2026-08-30 | hooks, commands, agents, skills, MCP, status line, agents block; the band above the prompt (experimental until its own live run) |
 | Codex | `codex` | **experimental** | — | portable plugin, hooks, rendered workflow skills, agents block |
+| opencode | `opencode` | **experimental** | — | agents block only; every other surface is stated and off |
 
 **supported** means the manifest carries a `verified` block: a session id and a
 date on which this harness's surfaces were installed and exercised end to end,
@@ -39,9 +40,22 @@ Every other harness is generated from them. Exactly one manifest may say
 `source_layout: true`, which is what keeps "the original" a single place.
 
 Config lives in `<project>/.projectstore/`, harness-neutral, shared by every
-harness in the project. The per-harness half — the agents block, which carries
-model names and those are harness-specific — is
+harness in the project. The per-harness half — model names and effort levels,
+which are harness-specific — is
 `<project>/.projectstore/harness/claude-code.json`.
+
+The one file several harnesses share is the agents block, in `AGENTS.md` or
+`CLAUDE.md`, written once per run. A **bare** uninstall removes it: that run
+is the project's own, and so is the block. An `--harness` run disowns one
+harness and leaves the project to the rest, so it keeps a block whose file any
+other manifest names — `--surface agents_block` is the way to remove it from a
+narrowed run. There is no middle answer, because there is nothing to read it
+from: a harness whose only project-local surface IS the block (Codex,
+opencode) leaves nothing for detection to find, so no narrowed run can know
+whether this project uses it. Recording the readers inside the block was built
+and measured on 2026-12-14 and dropped: a record names who *installed*, never
+who *reads*, and the first single-harness install over a block written before
+it narrowed the readership to one harness.
 
 ## Codex
 
@@ -154,11 +168,59 @@ two harnesses both set identifies neither, so both manifests demote it: it stops
 being evidence for *either* harness rather than being evidence for the first file
 in alphabetical order.
 
+## opencode
+
+Experimental, and at this version it installs **one surface**: the agents block
+in `AGENTS.md`, which opencode reads by itself. Every other surface is declared
+in the manifest with the reason it is not on yet, so `plan --harness opencode`
+shows them as stated omissions rather than silence. Nothing is rendered —
+`emit` is false and `adapters/opencode/` does not exist.
+
+What makes this harness different from both others, and what the remaining
+work turns on:
+
+- **There are no hooks in configuration.** opencode's published config schema
+  has 51 top-level keys and none of them is `hooks`. Lifecycle interception is
+  a call a *loaded plugin* makes — `ctx.session.hook`, `ctx.tool.hook`,
+  `ctx.permission.hook` — so the orientation, the activity log, the entry rule
+  and the survival packet all arrive together with a plugin, or not at all.
+  That is why `hooks.config_file` and `hooks.root_placeholder` are null here.
+- **A plugin is not a registration.** A directory under `.opencode/plugins/` is
+  discovered with no marketplace, no lock file and no cache to read back, and
+  opencode reloads it on save. Nothing has to be restarted, for plugins,
+  config, agents, commands or skills.
+- **Subagents are real.** `ctx.agent.transform` registers an agent with its own
+  system prompt, model and permissions, so the six roles land as native agents
+  rather than as orchestration skills. Unlike both other harnesses the model
+  is read from the definition rather than passed at spawn, so the overlay has
+  to reach the definition.
+- **The status line and the band have somewhere to go**: the TUI slots
+  `home.footer.status` and `prompt.footer`. Codex has neither surface.
+- **No model id or effort level is written into this repository.** The ids are
+  the installation's — a proxy renames them, `enabled_providers` hides them —
+  so the manifest declares an empty static list, and the clerk has no pin
+  until the person configures one. Nor is a catalog read yet: the one measured,
+  `opencode api model.list`, answers with every provider's API key in plain
+  text, and nothing reads this harness's overlay until the roles ship, so the
+  manifest records the command and leaves it off.
+- **The entry reminder has a documented home, not yet a measured one.** Claude
+  Code's `Stop` can continue a turn, and so can opencode's
+  `ctx.session.hook("experimental.idle", …)`: input the hook admits, such as a
+  synthetic message, runs in the same execution instead of the session going
+  idle (`@opencode/plugin@2.5.1`). `output_channels.Stop.carrier` stays null
+  anyway — a carrier is only claimed on measured evidence, and the probe story
+  measures it.
+
+The plugin runs in the **server**, which may be remote or private
+(`--standalone`), so the vault has to be reachable from the server's
+filesystem rather than the client's.
+
 ## Running both over one project
 
 Nothing is shared that could collide. The binding
 (`<project>/.projectstore/projectstore.json`) is harness-neutral and one file;
-the agents block is per harness; the session state is keyed by harness id. Two
+the agents block is the project's, written once for the whole run; the
+session state is keyed by harness id. Two
 harnesses in one project write two overlays and neither disturbs the other.
 
 Within one machine, run them in separate **git worktrees** over the same

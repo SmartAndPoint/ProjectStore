@@ -6,7 +6,9 @@
 // `status_changed_at` stamp. This module computes those marks from a story's
 // text and reads them back: the line grammar, the two pure changes the gates
 // and the writers call, the trust rule every reader of an age in status uses,
-// the --check mask, and the row of an epic's Stories table. Pure: no I/O, so
+// the --check mask, the row of an epic's Stories table, and the recogniser of
+// a done story's merge record ("A done story's merge record…", alias
+// `merge-record`, contract 1). Pure: no I/O, so
 // the gates (story-section.mjs) stay compute-only and the writers
 // (status-change.mjs) re-read and replace around it.
 //
@@ -26,7 +28,15 @@
 // fields.assignee), matched in every bundled language.
 
 import { resolve, dirname, relative, sep } from "node:path";
-import { loadHeadingsRegistry, heading, headingLineRe, footerDateRe, parseFrontmatter, extractLinks } from "./lib.mjs";
+import {
+  loadHeadingsRegistry,
+  heading,
+  headingLineRe,
+  sectionOf,
+  footerDateRe,
+  parseFrontmatter,
+  extractLinks,
+} from "./lib.mjs";
 import { statusToColumn, NOT_ACTIONABLE, STATUS_COLUMNS } from "./stages.mjs";
 
 export const STATUS_FIELDS = Object.freeze(["status", "assignee", "pr"]);
@@ -518,6 +528,75 @@ export function isAwaitingClose(text) {
   if (!statusStamp(text).trusted) return false;
   const last = lastStatusLine(text);
   return Boolean(last && !last.unparsed && AWAITING_RE.test(last.reason.trim()));
+}
+
+// ─── The merge record (the merge-record spec, contract 1) ─────────────
+
+// A done story's merge record is one line under Final Summary, English in
+// every locale, that, trimmed, is exactly one of three forms:
+//
+//   Merged: <url> at <sha>, <instant>.     the line follow writes at a merge
+//   Merged: <url>, <instant>.              (no merge commit)
+//   Found on <ref> as of <sha>, <instant>. the close gate's read of the trunk
+//   No merge record: <reason>              a person's reason
+//
+// <url> is an http(s) URL with no space, <sha> 7 to 40 hex digits, <ref> a
+// branch name, and <instant> one the stamp reader reads, in nowIso() form.
+// The section runs from its heading, in any bundled language, to the next
+// `## ` heading, so a line under a `###` heading inside it counts; a line with
+// a list marker, inside a code fence, or under another `## ` heading is no
+// record. With several, the section's last is in force. One recogniser for
+// the close gate, `follow` and doctor's `merge-record` check; the writer
+// (follow-plan.mjs's withMergedLine) moves here with the close gate's story.
+export const VAULT_ONLY_REASON = "vault-only change";
+const NOW_ISO = String.raw`\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z`;
+const SHA = "[0-9a-fA-F]{7,40}";
+const MERGED_RE = new RegExp(`^Merged: (https?://\\S+?)(?: at (${SHA}))?, (${NOW_ISO})\\.$`);
+const FOUND_RE = new RegExp(`^Found on (\\S+) as of (${SHA}), (${NOW_ISO})\\.$`);
+const REASON_RE = /^No merge record: (\S.*)$/;
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+
+// One line read as a record: {form: "merged", line, url, sha, at} (sha null
+// without a merge commit), {form: "found", line, ref, sha, at} or {form:
+// "reason", line, reason}; null for any other line. `line` is the trimmed text.
+export function mergeRecordOf(line) {
+  const t = String(line ?? "").trim();
+  let m = MERGED_RE.exec(t);
+  if (m) return stampMs(m[3]) === null ? null : { form: "merged", line: t, url: m[1], sha: m[2] ?? null, at: m[3] };
+  m = FOUND_RE.exec(t);
+  if (m) return stampMs(m[3]) === null ? null : { form: "found", line: t, ref: m[1], sha: m[2], at: m[3] };
+  m = REASON_RE.exec(t);
+  if (m) return { form: "reason", line: t, reason: m[1].trim() };
+  return null;
+}
+
+// Every record line of the story's Final Summary, in file order; [] when the
+// section holds none, null when the story has no Final Summary section.
+export function mergeRecords(text) {
+  const body = sectionOf(String(text ?? ""), "final_summary");
+  if (body === null) return null;
+  const out = [];
+  let fence = null;
+  for (const line of body.split("\n")) {
+    const f = FENCE_RE.exec(line);
+    if (f) {
+      // A fence closes on a run of its own character at least as long.
+      if (fence === null) fence = f[1];
+      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (fence !== null) continue;
+    const r = mergeRecordOf(line);
+    if (r) out.push(r);
+  }
+  return out;
+}
+
+// The record in force: the section's last record line, or null when there is
+// none (or no Final Summary).
+export function mergeRecordInForce(text) {
+  const all = mergeRecords(text);
+  return all && all.length ? all[all.length - 1] : null;
 }
 
 // ─── --check's mask ────────────────────────────────────────────────────

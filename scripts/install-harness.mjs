@@ -138,6 +138,8 @@ import {
   agentsBlockRow,
   configPath,
   childEnv,
+  exportableHomeEnv,
+  hostChildEnv,
 } from "./harness.mjs";
 import { GRAMMAR_VERSION } from "./provenance.mjs";
 import {
@@ -146,6 +148,7 @@ import {
   registrationRenderRoot,
   registrationPaths,
   payloadOrigin,
+  projectBlockFiles,
 } from "./surfaces.mjs";
 import { payloadFiles, renderPortableCatalog } from "./portable-registration.mjs";
 import {
@@ -1206,7 +1209,8 @@ function keepEnv(env, { harness, projectDir, copyRoot, harnessHome }) {
   const r = harness.runtime || {};
   if (r.plugin_root_env) out[r.plugin_root_env] = copyRoot;
   if (r.project_dir_env) out[r.project_dir_env] = projectDir;
-  if (r.home_env) out[r.home_env] = harnessHome;
+  const homeKey = exportableHomeEnv(harness);
+  if (homeKey) out[homeKey] = harnessHome;
   return out;
 }
 
@@ -1581,7 +1585,33 @@ export function plan(
   projectDir = resolve(projectDir);
   const detected = detectHarnesses(projectDir, { state });
   const named = harnesses.filter(Boolean);
-  const ids = named.length ? named : detected.map((d) => d.id);
+  // A bare uninstall of a project whose only trace is the block: `install
+  // --harness codex|opencode` writes no harness directory and no state
+  // directory, so detection has nothing to see — and the bare run is the one
+  // run that may take the block (planAgentsBlock, `whole`). Selecting every
+  // harness that has a block row leaves the block's removal planned and every
+  // other surface an absent skip. `named` stays false, so the gate still asks.
+  // A project uninstall only: `--global` removes host registrations, and a
+  // block in AGENTS.md is no evidence that this machine's Claude Code or
+  // Codex registration is ours to forget — that run keeps contract 8 and
+  // refuses, naming the harnesses, as it did before the block was a signal.
+  // And a bare one, or one that names the block's key: any other --surface run
+  // narrows what it takes, and `--surface agents` reaches the block by its
+  // key's prefix alone — with every reader selected here, nothing would be
+  // left outside the run to keep it for.
+  // Naming the block's own key is the named way to remove it (contract 9 as
+  // amended 2026-10-04), so `--surface agents_block` selects by it too.
+  const blockKeys = new Set([...loadHarnesses().values()].map((m) => agentsBlockRow(m)?.[0]).filter(Boolean));
+  const blockOnly =
+    mode === "uninstall" &&
+    !globalRemoval &&
+    (surfaces || []).every((x) => blockKeys.has(x)) &&
+    !named.length &&
+    !detected.length &&
+    projectBlockFiles(projectDir).length
+      ? harnessIds().filter((id) => agentsBlockRow(loadHarness(id)))
+      : [];
+  const ids = named.length ? named : detected.length ? detected.map((d) => d.id) : blockOnly;
   const out = {
     projectDir,
     mode,
@@ -1827,6 +1857,9 @@ export function plan(
           harness: owner,
           run: blockRun,
           readers,
+          // Whether the run NAMED its harnesses: a bare uninstall is the
+          // project's own, and takes the project's block with it.
+          named: out.named,
           layout,
           surfaces: surfaces || [],
           takesSurface,
@@ -1927,7 +1960,11 @@ export function plan(
         // never an item: a --no-register run from a checkout re-pointed the
         // status line at the checkout (the second review of the 2026-10-03
         // fixes, S1).
-        if (s.kind === "registration" && !isHostInstallRoot(root, home)) {
+        // A registration the manifest declares off has no directory and no
+        // root to decide anything with (opencode's, until its plugin ships):
+        // reading it threw `s.dir is not iterable` on every narrowed run —
+        // `--surface agents_block`, doctor's own remedy, included.
+        if (s.kind === "registration" && s.supported !== false && !isHostInstallRoot(root, home)) {
           const analyser =
             s.format === "portable-plugin-registration" ? analysePortableRegistration : analyseRegistration;
           const a = analyser(projectDir, s, { root, home, harness, env, version, fetched: ctx.fetched });
@@ -1946,6 +1983,24 @@ export function plan(
       if (s.kind === "host") {
         if (s.supported !== false) hostRows.push(key);
         else unsupportedHost.push([key, s]);
+        continue;
+      }
+      // "The harness has no such surface" is independent of KIND, and used to
+      // be read only off host rows. A declared-but-off surface of any other
+      // kind fell through to the handler lookup below and was REFUSED for
+      // having no format — turning a stated omission into a blocking error,
+      // and asking a manifest to name a handler for something it never
+      // installs. opencode's plugin row is the first: a plugin there is a
+      // directory the harness discovers, with no marketplace and no host CLI,
+      // so until it ships there is no format to name and nothing to run.
+      // …and only where there is nothing to run. A surface that is off but
+      // still names a format keeps going through its handler, which reports
+      // it with the path and entry it would have had — richer than this
+      // batch's `path: null`, and where the preview has always shown it
+      // (claude-code's mcp_project_entry). What has no format has no handler
+      // and no row anyone can compute: that is the one this batch is for.
+      if (s.supported === false && !s.format) {
+        unsupportedHost.push([key, s]);
         continue;
       }
       // The run's block, planned above: the owner places it here, every other
@@ -2026,7 +2081,10 @@ export function plan(
       out.items.push({
         harness: id,
         surface: key,
-        kind: "host",
+        // The surface's own kind, not a literal: this list is no longer host
+        // rows alone, and a row that reported someone else's kind would be a
+        // second fact invented by the reporter.
+        kind: s.kind,
         path: null,
         entry: null,
         state: "unsupported",
@@ -2529,7 +2587,9 @@ function applyKeep(p, i, { env, spawn, home, onStep = null }) {
 function applyRegistration(p, i, { env, spawn, home, onStep = null }) {
   const out = { path: i.path, action: i.action, surface: i.surface, steps: [] };
   const harness = loadHarness(i.harness);
-  const childEnv = { ...env, [homeEnvName(i.harness)]: i.home || claudeHome(home) };
+  const childEnv = harness
+    ? hostChildEnv(harness, env, i.home || claudeHome(home))
+    : { ...env, [homeEnvName(i.harness)]: i.home || claudeHome(home) };
   const s = harness.surfaces[i.surface.replace(/_others$/, "")];
   const portable = s.format === "portable-plugin-registration";
   let staged = null;
@@ -3973,8 +4033,21 @@ export function gateText(r, { verb, harnesses = [], caps: c = PLAIN, args = "" }
       ].join("\n") + "\n"
     );
   }
-  if (why === "non-tty")
-    return `Nothing written: without a terminal, a bare ${verb} refuses. Name the harness to confirm: --harness ${r.plan.detected.map((d) => d.id).join(" | ") || harnessIds().join(" | ")}\n`;
+  if (why === "non-tty") {
+    const ids = r.plan.detected.map((d) => d.id);
+    const line = `Nothing written: without a terminal, a bare ${verb} refuses. Name the harness to confirm: --harness ${ids.join(" | ") || harnessIds().join(" | ")}\n`;
+    // A bare uninstall takes the agents block (install spec, contract 23); the
+    // named run this line asks for is narrowed and keeps it while another
+    // harness reads its file, so say how the block goes too.
+    const block = r.plan.items.find(
+      (i) => i.action === "remove" && agentsBlockRow(loadHarness(i.harness))?.[0] === i.surface,
+    );
+    if (verb !== "uninstall" || !block) return line;
+    return (
+      line +
+      `A run that names harnesses keeps the agents block while another harness reads its file. To remove the block too: --harness ${ids[0] || block.harness} --surface ${block.surface}, or run uninstall at a terminal.\n`
+    );
+  }
   if (why === "declined") return "Nothing written.\n";
   // runVerb's dry run (setup's --dry-run, its rule 12).
   if (why === "dry-run") return "Nothing written: this was a dry run.\n";

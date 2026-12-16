@@ -52,12 +52,17 @@ On a large vault kept in iCloud, the first read can be slow while iCloud downloa
   `dashboard-editor`) holds the rules.
 - A preview or an action names a verb of the server's table (`WRITE_VERBS` in `lib/write.mjs`:
   `move`, with `story`, `to` as `todo` or `planned`, and `reason`; `handover`, with `story`, `from`
-  as the story's assignee, `to` and `reason`; `rank`, with one of `story` and `epic` and one of
+  as the story's assignee, `to` and `reason`; `assign`, with `story`, `to` and `reason`, and
+  `assign-clear`, with `story` and `reason`, run as the core's `assign` with `--clear`; `priority`, with one
+  of `story` and `epic` and `priority` (`p0` to `p3`), offered by the panel's select, the key P and a
+  drop on a priority lane, sent at once with no preview, as the spec "The page's
+  priority…" (alias `dashboard-priority`) says; `rank`, with one of `story` and `epic` and one of
   `before` and `after`, offered by a drop or a key, never a button; `edit-doc`, the editor's Save,
   with `path`, `text` and `base`, and `files`, the pictures and PDFs pasted into the text, each
   `{ name, data }`, run as the core's `edit` with one `--attach` per file; and
   `create-initiative`, `create-epic` and `create-story`, the Save of a new item's panel, with
-  `title`, an epic's `epic` and optional `initiative`, a story's `epic`, and optional `text` and
+  `title`, an epic's `epic` and optional `initiative`, a story's `epic`, an epic's or a story's
+  optional `priority`, and optional `text` and
   `files` (pictures only with a text), each run as the core's `create` with its kind's word first
   and, with a text, `--from` and one `--attach` per file, as the specs "The page's New…" (alias
   `dashboard-create`) and "The page's New in the item panel…" (alias `dashboard-new`) say;
@@ -111,7 +116,7 @@ On a large vault kept in iCloud, the first read can be slow while iCloud downloa
   `pr list`, `pr create` and `pr close` only, never `pr merge`, and `pr close` keeps the branch.
 - It writes, under `<main checkout>/.projectstore/state/dashboard/<person>/`, the clone (made in
   `clone.tmp/`, renamed to `clone/` once git ends with 0), the binding folder `project/` that
-  points the core's `move`, `handover`, `rank`, `edit`, `create`, `initiative` and `epic` at the vault inside the clone, and the lock file
+  points the core's `move`, `handover`, `assign`, `priority`, `rank`, `edit`, `create`, `initiative` and `epic` at the vault inside the clone, and the lock file
   `projectstore-dashboard.lock`; it adds `state/` to `.projectstore/.gitignore` when that line is
   missing, and removes a `clone.tmp/` left behind and a stale `index.lock` in the clone. It
   writes no file of the vault, and changes no setting of the vault's repository.
@@ -238,7 +243,8 @@ The core's readers it uses: the binding (`readConfigAt`, `normaliseVaultPath`), 
 (`parseFrontmatter`), sections by the headings registry (`sectionOf`), checklists
 (`checklistItems`), the stories and their facts (`readFlowStories`, `storyFacts`: status,
 board column, assignee, age in status, awaiting close), WIP (`wipByPerson`, `flowPeople`,
-`wipLimitOf`), an epic's stages (`foldStages`), the link graph (`buildGraph`) and a spec's
+`wipLimitOf`, `leftDateOf`, `isAgentName`), the assign verb's places and load (`placeOf`,
+`placeRefusal`, `wipOf` in `scripts/assign-rules.mjs`), an epic's stages (`foldStages`), the link graph (`buildGraph`) and a spec's
 amendment marks (`parseAmendmentMarkers`). For the Code block: the follow verb's link rules
 (`closesStoryRefs`, `prUrlOf`, `normUrl`, `isCounted`, `prState`), code paths (`refCovers`,
 `isGlobRef`, `normalRef`), and a spec's bundle (`buildSpecDrift`, with its git and grep seams
@@ -264,9 +270,10 @@ What the page reads that the core has no reader for yet:
   done or in work reads In Progress, in the tree, on its panel and on the board of epics.
 - **Who is looking**: `/api/state`'s `me`, the binding's `default_author`, until the person
   chooses another name at the foot of the menu; the choice stays in the browser.
-- **Agents**: a person of the flow policy, or an assignee, whose name starts with `agent:`.
-- **People with no policy**: every assignee the policy does not list joins the people, with no
-  WIP limit (the page adds them from `assignees`).
+- **Agents**: a person of the flow policy, or an assignee, whose name the core's `isAgentName`
+  calls an agent's; `/api/state` gives each person its `kind` and its `short` name.
+- **People with no policy**: `/api/state.people` lists every assignee the policy does not list
+  after the policy's people, with `inPolicy: false`, no WIP limit and no `load`.
 - **Order**: a priority outside `p0`–`p3` reads as `p2`. The board, the list and My work order by
   priority, then title. The backlog tree draws each group (an epic's open stories, an
   initiative's epics, the epics of no initiative) in the core's `siblingOrder` (`scripts/rank.mjs`):

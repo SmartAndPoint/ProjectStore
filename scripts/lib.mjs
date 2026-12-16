@@ -1583,6 +1583,12 @@ export function newerBlockWords(v, version) {
   return `marked v${v}, newer than this copy's v${version}`;
 }
 
+// A block of ours that is not the current source: why, in the words every
+// surface says it with. The marker decides when it can; otherwise the bytes do.
+export function staleBlockWords(v, version) {
+  return v !== version ? `v${v} → v${version}` : "content differs from the current source";
+}
+
 // Whether a marker ranks above the template's. A template with no marker
 // (or a marker that is not a number) is never outranked.
 export function isNewerBlock(v, version) {
@@ -1861,9 +1867,12 @@ export function listOf(fm, key) {
 // lifecycle_gates ("on"|"off"), spec_policy_since (ISO-8601, stamped whenever
 // spec_policy becomes "required" from anything else; kept otherwise — the
 // configure spec, contract 7), gates_since (stamped when lifecycle_gates
-// turns on; the configure spec, contract 7 as amended 2026-11-08), and flow,
+// turns on; the configure spec, contract 7 as amended 2026-11-08), flow,
 // the team's flow thresholds (scripts/flow-policy.mjs; the configure spec,
-// contract 2, and SPEC-001 contract 4, as amended 2026-11-10).
+// contract 2, and SPEC-001 contract 4, as amended 2026-11-10), and
+// merge_record_since, the day from which doctor asks a done story for a merge
+// record, set by configure and never stamped (the merge-record-check spec,
+// contracts 1 and 2; SPEC-001 contract 4, as amended 2026-12-07).
 export function vaultConfigPath(vault) {
   return join(vault, LAYOUT.vaultConfig);
 }

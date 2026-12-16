@@ -28,7 +28,15 @@
 import { readFileSync, existsSync, realpathSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
-import { loadHarnesses, harnessIds, detectHarnesses, sourceHarness, MANIFEST_DIR } from "./harness.mjs";
+import {
+  loadHarnesses,
+  harnessIds,
+  detectHarnesses,
+  sourceHarness,
+  harnessHome,
+  blockFileUnion,
+  MANIFEST_DIR,
+} from "./harness.mjs";
 import { stamp, deriveState, parseProvenance, sourceHash, STALE, STALE_TEXT, FOREIGN_TEXT } from "./provenance.mjs";
 import {
   pluginRoot,
@@ -39,6 +47,7 @@ import {
   findAgentsBlock,
   agentsBlockVersion,
   newerBlockWords,
+  staleBlockWords,
   isNewerBlock,
   agentsBlockTemplatePath,
   renderAgentsBlock,
@@ -100,6 +109,17 @@ export function isOurFile(text) {
 
 // ─── markdown-block: the ADR-002 block ─────────────────────────────────
 
+// The project's files that hold a block of ours, across every file any
+// manifest names: "does this project hold our block", asked once. A harness
+// whose only surface IS the block leaves no other trace, so this is the only
+// signal a bare uninstall has for it.
+export function projectBlockFiles(projectDir, { dir = MANIFEST_DIR } = {}) {
+  return blockFileUnion([...loadHarnesses(dir).values()]).filter((f) => {
+    const e = readText(join(projectDir, f));
+    return e.text !== null && findAgentsBlock(e.text);
+  });
+}
+
 // `layout` names the roster the run leaves (a layout name; the binding's when
 // null). `readers` is a run's harnesses as [{ display, files }], passed when a
 // run names more than one: the migration reason then names the one whose
@@ -121,9 +141,7 @@ export function analyseBlock(
   // state — while the write target stays this manifest's own preference.
   const scan = [
     ...files,
-    ...[...loadHarnesses(manifestDir).values()]
-      .flatMap((m) => m.surfaces?.agents_block?.files || [])
-      .filter((f) => !files.includes(f)),
+    ...blockFileUnion([...loadHarnesses(manifestDir).values()]).filter((f) => !files.includes(f)),
   ];
   const found = scan
     .map((f) => ({ file: f, path: join(projectDir, f), ...readText(join(projectDir, f)) }))
@@ -230,14 +248,7 @@ export function analyseBlock(
     };
   if (a.newer) return { ...a, state: "ours-newer", reason: `${words}: left as it is` };
   if (a.current.block.v === a.version && a.current.block.block === a.desired) return { ...a, state: "ours-current" };
-  return {
-    ...a,
-    state: "ours-stale",
-    reason:
-      a.current.block.v !== a.version
-        ? `v${a.current.block.v} → v${a.version}`
-        : "content differs from the current source",
-  };
+  return { ...a, state: "ours-stale", reason: staleBlockWords(a.current.block.v, a.version) };
 }
 
 // ─── json-entry: one entry in a JSON file the user co-owns ─────────────
@@ -533,7 +544,11 @@ function underOtherHarnessHome(root, home, env = process.env) {
   const own = sourceHarness()?.id;
   for (const m of loadHarnesses().values()) {
     if (m.id === own || !m.runtime?.home_default) continue;
-    for (const h of [env[m.runtime.home_env || ""], join(home, m.runtime.home_default)]) {
+    // harnessHome, not `env[home_env]`: the raw variable is the XDG ROOT for a
+    // base-directory harness, so every copy under $XDG_CONFIG_HOME — including
+    // ones that are not that harness's at all — would read as "under another
+    // harness's home" and installChannel would answer null.
+    for (const h of [harnessHome(m, { env, home }), join(home, m.runtime.home_default)]) {
       if (!h) continue;
       const d = realOrResolved(h);
       if (r === d || r.startsWith(d + sep)) return true;

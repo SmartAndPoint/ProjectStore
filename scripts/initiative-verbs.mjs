@@ -1,12 +1,14 @@
 // projectstore — initiative-verbs.mjs: the verbs that write an initiative's
-// decision and fields, and an epic's initiative.
+// decision and fields, an epic's initiative, and a story's or an epic's priority.
 //
 // `initiative <id> <accepted|rejected|deferred> --reason "<why>"` records a
 // decision: the status, the header's Status row and a dated line at the end of
 // the Outcome section. `initiative <id> --title|--owner|--priority` edits
 // those fields; the file name stays (ADR-010, decision 6). `epic <EPIC-ID>
 // --initiative <id>` sets or, with "", clears an epic's `initiative:` and its
-// header's Initiative row. Bare, each prints the plan and writes nothing; with
+// header's Initiative row. `priority story|epic <ref> <p>` sets a story's or
+// an epic's priority and, alone of these, moves no date (the spec "The priority
+// verb…", alias `priority`). Bare, each prints the plan and writes nothing; with
 // --write (a terminal is asked once; without one, or under --json, --write is
 // the confirmation) it writes through replaceWithRetry, records the write in
 // this session's record, and refreshes the derived views with a bare
@@ -18,7 +20,7 @@
 // reach, imports no writer, and no hook or MCP module reaches this file
 // (tests/initiative-verbs.test.mjs holds both).
 //
-// runInitiative(ctx) and runEpic(ctx) follow move's contract: each returns
+// runInitiative(ctx), runEpic(ctx) and runPriority(ctx) follow move's contract: each returns
 // {usage} or {ok, code, result, text}, and the bin (cli.mjs) prints and asks.
 // Loaded lazily.
 
@@ -494,5 +496,75 @@ export async function runEpic(ctx) {
     rel,
     args: `${shellQuote(epicId)} --initiative ${shellQuote(target ? target.id : "")}`,
     compute: (text) => applyEpicInitiative(text, { target, lang: v.lang, day }),
+  });
+}
+
+// ─── priority ──────────────────────────────────────────────────────────
+
+// A story's or an epic's priority (the spec "The priority verb…", alias
+// `priority`, contracts 1 to 6; the ADR "A story's or an epic's priority is
+// written by a priority verb that moves no date…", decisions 1 and 2): the
+// frontmatter line, added when absent, and the header's Priority row when the
+// table has one. No date moves and no mark is set. {content, changes}.
+export function applyPriority(text, { priority }) {
+  const from = fmText(parseFrontmatter(text).data.priority) || null;
+  // A file that reads as this priority already, quoted or in capitals, is left as it is.
+  if (from && from.toLowerCase() === priority) return { content: text, changes: [] };
+  const t = setHeaderField(setFm(text, "priority", priority), "priority", priority).text;
+  if (t === text) return { content: text, changes: [] };
+  return { content: t, changes: [{ field: "priority", from, to: priority }] };
+}
+
+const PRIORITY_FORMS =
+  "`priority story <EPIC-ID>/<story-id> <p>` or `priority epic <EPIC-ID> <p>`, such as `priority story PS-CORE/story-x p1`";
+
+export async function runPriority(ctx) {
+  const { values, positionals, cfg, project } = ctx;
+  const [kind, ref, pArg, ...extra] = positionals;
+  if (kind === "initiative")
+    return {
+      usage: `an initiative's priority is set by the initiative verb, such as \`initiative faster-onboarding --priority p1\`; priority takes ${PRIORITY_FORMS}`,
+    };
+  if ((kind !== "story" && kind !== "epic") || !ref || pArg === undefined || extra.length)
+    return { usage: `priority takes ${PRIORITY_FORMS}` };
+  const p = String(pArg).trim().toLowerCase();
+  if (!/^p\d+$/.test(p)) return { usage: `the priority is p and digits, such as p1; priority takes ${PRIORITY_FORMS}` };
+  const fail = (message) => ({
+    ok: false,
+    code: 1,
+    result: { write: Boolean(values.write), path: null, changes: [], reconcile: null, declined: false, error: message },
+    text: `priority: ${message}\n`,
+  });
+  const vault = normaliseVaultPath(cfg.vault_path, project);
+  if (!isDirectory(vault)) return fail(`the binding names no vault directory that is there (${cfg.vault_path})`);
+  let layout;
+  try {
+    layout = loadLayout(cfg.layout || DEFAULT_LAYOUT);
+  } catch (e) {
+    return fail(errMsg(e));
+  }
+  const epics = folderByKind(layout, "epic")?.path;
+  if (!epics) return fail(`layout ${cfg.layout || DEFAULT_LAYOUT} has no epic folder`);
+  let abs;
+  let name;
+  if (kind === "story") {
+    const { resolveStory } = await import("./move.mjs");
+    const r = resolveStory(ref, { vault, epicsPath: epics });
+    if (r.error) return fail(r.error);
+    abs = r.path;
+    name = r.ref;
+  } else {
+    name = String(ref).trim();
+    abs = join(vault, epics, name, "epic.md");
+    if (!name || /[\\/]/.test(name) || name === "." || name === ".." || !existsSync(abs))
+      return fail(`"${ref}" names no epic in ${epics}`);
+  }
+  const rel = relative(vault, abs).split(sep).join("/");
+  return writeRun(ctx, {
+    verb: "priority",
+    abs,
+    rel,
+    args: `${kind} ${shellQuote(name)} ${p}`,
+    compute: (text) => applyPriority(text, { priority: p }),
   });
 }

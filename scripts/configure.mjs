@@ -30,7 +30,9 @@ import {
   vaultConfigPath,
   fromTerminalIn,
   commandForm,
+  nowIso,
 } from "./lib.mjs";
+import { stampMs } from "./status-log.mjs";
 import { planBindingKeys, applyBindingKeys, languageNames, shellQuote } from "./binding.mjs";
 import { isFlowSet, parseFlowSet, flowRows, flowForm, blockedAt, flowAt } from "./flow-policy.mjs";
 import { bandKeys, epicIds, planBand, applyBand } from "./band.mjs";
@@ -56,6 +58,22 @@ const LANGUAGE_NOTE =
   "new artifacts, the derived views on their next reconcile, the plan and close sections of stories still in flight, the session header and the status line take the new language; existing artifacts and the vault's READMEs are untouched";
 const STAMP_NOTE = "stories closed before now are exempt from the spec and lifecycle gates";
 const GATES_NOTE = "stories closed after now are checked by the lifecycle gates";
+// merge_record_since (the merge-record-check spec, contract 2): its values,
+// and what the PLAN says beneath a set and a removal.
+const MERGE_RECORD_VALUES = "<YYYY-MM-DD|now|->";
+const mergeRecordNote = (value) =>
+  value === null
+    ? "doctor no longer asks done stories for a merge record"
+    : `done stories closed on or after ${value} need a merge record; doctor warns on one without it`;
+
+// A merge_record_since value as the vault config stores it: a real calendar
+// date as typed, `now` as the run's instant in nowIso() form, `-` as null
+// (the key removed); undefined for anything else.
+function mergeRecordValue(value, instant) {
+  if (value === CLEAR) return null;
+  if (value === "now") return instant;
+  return /^\d{4}-\d\d-\d\d$/.test(value) && stampMs(value) !== null ? value : undefined;
+}
 
 const parseBool = (v) => {
   const s = String(v).trim().toLowerCase();
@@ -272,6 +290,13 @@ export function settingsOf(f) {
     out.push(
       pol("spec_policy", v.spec_policy || "optional", "policy"),
       pol("lifecycle_gates", Object.hasOwn(v, "lifecycle_gates") ? String(v.lifecycle_gates) : "not set", "bool"),
+      // The date doctor's merge-record check counts from (the merge-record-check
+      // spec, contract 2): `--set` only, no picker.
+      pol(
+        "merge_record_since",
+        Object.hasOwn(v, "merge_record_since") ? String(v.merge_record_since) : "not set",
+        null,
+      ),
     );
     // The flow policy (contract 3 as amended 2026-11-10): its own group,
     // listed only while a key is set, so a vault with no `flow` prints what it
@@ -313,7 +338,9 @@ function setForm(s, f) {
             ? "<model>"
             : s.key === "band.epic"
               ? "<epic>"
-              : `<${s.key}>`;
+              : s.key === "merge_record_since"
+                ? MERGE_RECORD_VALUES
+                : `<${s.key}>`;
   const h = s.harness && f.used.length > 1 ? ` --harness ${s.harness}` : "";
   return `--set ${s.key}=${value}${h}`;
 }
@@ -323,7 +350,7 @@ function setForm(s, f) {
 // Each named change resolved against the set: its key, its harness (for an
 // agents key), its value as the writer takes it. The first problem is a
 // usage error (exit 2), and nothing is planned.
-export function resolveSets(f, sets, { harness = null, nearest = null } = {}) {
+export function resolveSets(f, sets, { harness = null, nearest = null, instant = nowIso() } = {}) {
   const seen = new Set();
   const out = [];
   const keys = settingsOf(f);
@@ -393,7 +420,7 @@ export function resolveSets(f, sets, { harness = null, nearest = null } = {}) {
         return {
           usage: `${key} is a surface of ${[...harnessIds()].map((id) => loadHarness(id)).find((x) => (key === "statusline" ? hasStatusLine(x) : hasBand(x)))?.display_name || "another harness"}; this project uses ${harnessesNamed}`,
         };
-      if (["spec_policy", "lifecycle_gates"].includes(key))
+      if (["spec_policy", "lifecycle_gates", "merge_record_since"].includes(key))
         return { usage: `${key} lives in the vault's config, and this binding names no vault` };
       const hint = nearest ? nearest(key, known) : null;
       return { usage: `unknown setting ${key}${hint ? ` — did you mean ${hint}?` : ""}` };
@@ -409,6 +436,10 @@ export function resolveSets(f, sets, { harness = null, nearest = null } = {}) {
     } else if (key === "spec_policy") {
       if (!["optional", "required"].includes(value)) return bad("optional or required");
       out.push({ key, writer: "vault", value });
+    } else if (key === "merge_record_since") {
+      const v = mergeRecordValue(value, instant);
+      if (v === undefined) return bad(`a date as YYYY-MM-DD, now, or ${CLEAR} to remove it`);
+      out.push({ key, writer: "vault", value: v });
     } else if (key === "default_author") {
       if (!value) return bad("a name");
       out.push({ key, writer: "binding", value });
@@ -521,7 +552,9 @@ export function planChanges(f, changes, { env = process.env, home = homedir(), r
     }
     const next = nextVaultConfig(strict.cfg, patch, new Date().toISOString());
     const flowBefore = (c) => flowAt(strict.cfg.flow, c.path.slice(1)) ?? null;
-    const inEffect = (k) => strict.cfg[k] ?? (k === "spec_policy" ? "optional" : undefined);
+    // An absent key is null, so clearing merge_record_since where it is
+    // absent, or setting the date it holds, plans nothing.
+    const inEffect = (k) => strict.cfg[k] ?? (k === "spec_policy" ? "optional" : null);
     // `lifecycle_gates=on` on a vault already on but with no gates_since is a
     // change: it stamps the date the gates count from (the configure spec,
     // contract 7 as amended 2026-11-08).
@@ -545,7 +578,9 @@ export function planChanges(f, changes, { env = process.env, home = homedir(), r
             ? STAMP_NOTE
             : c.key === "lifecycle_gates" && next.gates_since !== strict.cfg.gates_since
               ? GATES_NOTE
-              : null,
+              : c.key === "merge_record_since"
+                ? mergeRecordNote(c.value)
+                : null,
       });
     if (changed.length)
       steps.push({

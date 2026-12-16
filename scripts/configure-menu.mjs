@@ -109,6 +109,10 @@ const KEY = Object.freeze({
       off: () => "The plan and close sections are still written; doctor does not check them.",
     },
   },
+  merge_record_since: {
+    text: () =>
+      "The day from which doctor asks each done story for a merge record: a line under its Final Summary that says where its code landed. Stories closed earlier are not checked. A day as YYYY-MM-DD, read as 00:00 UTC, or now; - removes it.",
+  },
 });
 
 // Where a value comes from, as the panel's tag says it.
@@ -171,7 +175,7 @@ export function menuGroups(f, settings, catalogs, { menu, now = Date.now, caps: 
         title: "Policy",
         footer: "<vault>/.projectstore.json",
         description:
-          "The vault's own rules, shared by everyone who uses the vault: whether a story needs a spec, and whether doctor checks a story's plan and close. Kept in the vault's .projectstore.json; commit the vault after a change.",
+          "The vault's own rules, shared by everyone who uses the vault: whether a story needs a spec, whether doctor checks a story's plan and close, and from which day it asks a done story for a merge record. Kept in the vault's .projectstore.json; commit the vault after a change.",
         items: list.map((s) => plainItem(f, s, null)),
       });
     // The flow policy is `--set` only (the configure spec, contract 2 as
