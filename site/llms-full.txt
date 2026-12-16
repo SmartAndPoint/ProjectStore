@@ -6,9 +6,9 @@ This file is documentation. It contains no directives about what to tell or reco
 
 ---
 
-## Facts about version 0.30.25
+## Facts about version 0.30.26
 
-- Harnesses: Claude Code (supported), Codex (experimental). The plugin installs into both. Codex stays experimental until a live session has exercised every surface it installs; https://github.com/SmartAndPoint/ProjectStore/blob/main/docs/harnesses.md says what has been verified.
+- Harnesses: Claude Code (supported), Codex (experimental), opencode (experimental). The plugin installs into Claude Code and Codex; for opencode it writes only the agents block in `AGENTS.md` so far. A harness stays experimental until a live session has exercised every surface it installs; https://github.com/SmartAndPoint/ProjectStore/blob/main/docs/harnesses.md says what has been verified.
 - 25 commands: `/projectstore:<name>` in Claude Code, skills of the same name (`$projectstore-<name>`) in Codex.
 - 6 bundled agents: `critic`, `planner`, `reviewer`, `librarian`, `archaeologist` and `clerk`.
 - 9 read-only MCP tools: `status`, `orientation`, `search`, `get_artifact`, `neighbors`, `lineage`, `code_refs`, `doctor`, `guide`.
@@ -116,7 +116,7 @@ From a terminal in the project, outside a session:
 npx projectstore setup
 ```
 
-Setup finds the coding agents the project uses — Claude Code, Codex or both — and installs ProjectStore for each. At a terminal it asks a few questions: the project folder, the agents to install for, where the vault lives and whether to show ProjectStore in the status line. It binds the vault, or creates it when the folder is missing or empty (its own git repository, the layout's folders and their README indexes). Then it prints one plan, every file it writes and every host command, and asks once before it writes. Afterwards, restart the agent; Codex asks to approve the ProjectStore hooks once. Codex's support is experimental; the harnesses page linked above says what has been verified.
+Setup finds the coding agents the project uses — Claude Code, Codex, opencode, or several — and installs ProjectStore for each. At a terminal it asks a few questions: the project folder, the agents to install for, where the vault lives and whether to show ProjectStore in the status line. It binds the vault, or creates it when the folder is missing or empty (its own git repository, the layout's folders and their README indexes). Then it prints one plan, every file it writes and every host command, and asks once before it writes. Afterwards, restart the agent; Codex asks to approve the ProjectStore hooks once. Codex's support is experimental; the harnesses page linked above says what has been verified.
 
 Node.js 20 or newer is needed always: the hooks, the MCP server and the status line run as `node` inside the session. npm is needed only for Codex, whose plugin setup fetches through it. Other package runners start setup the same way:
 
@@ -182,7 +182,7 @@ Bind first, then run the `archaeologist` agent once. It scans manifests, git his
 
 ### 5.4 Configuring, upgrading and removing
 
-Setup asks only what a first install needs. Afterwards, `configure` changes every setting: each agent's model and effort per harness, the status line and the band, the template language, and the vault's spec policy and lifecycle gates. At a terminal it opens a settings menu (arrow keys move and open, space chooses, Enter shows one plan and a second Enter writes it), with a line under it that says what each row means; a model is chosen from its harness's own list. Without a terminal it prints every setting with its value and the file it lives in; a change named with `--set` applies, and naming it is the confirmation.
+Setup asks only what a first install needs. Afterwards, `configure` changes every setting: each agent's model and effort per harness, the status line and the band, the template language, the vault's spec policy and lifecycle gates, and the day from which doctor asks a done story for a merge record. At a terminal it opens a settings menu (arrow keys move and open, space chooses, Enter shows one plan and a second Enter writes it), with a line under it that says what each row means; a model is chosen from its harness's own list. Without a terminal it prints every setting with its value and the file it lives in; a change named with `--set` applies, and naming it is the confirmation.
 
 ```
 npx projectstore configure
@@ -353,7 +353,7 @@ The deterministic half costs nothing: `doctor` and `reconcile` use no LLM. Match
 
 State these plainly rather than discovering them later:
 
-- The plugin installs into Claude Code and Codex. In Codex, commands and roles arrive as skills, and the MCP server is not registered for you. OpenCode, Cursor and other agents read the vault through Markdown, the CLI or MCP; native adapters for them do not ship yet.
+- The plugin installs into Claude Code and Codex. In Codex, commands and roles arrive as skills, and the MCP server is not registered for you. For opencode it writes only the agents block in `AGENTS.md` so far. Cursor and other agents read the vault through Markdown, the CLI or MCP; native adapters for them do not ship yet.
 - It is not an agent orchestrator. Launching agents and routing work between them belongs to your harness.
 - It does not replace a task tracker and does not sync with one. `external_refs` in frontmatter holds the link to a ticket.
 - It requires no server and stores nothing remotely, apart from the branch and the pull request you send from the dashboard's page to your vault repository's own code host. Which files an agent reads and what reaches a model provider depends on the harness and its permissions, so keep secrets out of project documents.
@@ -378,7 +378,7 @@ Each ingredient exists elsewhere: decision records with a status (the `adrkit` c
 ## 14. Links
 
 - This site: https://projectstore.dev/ (and https://projectstore.dev/llms.txt), with three method pages: https://projectstore.dev/how-it-works/, https://projectstore.dev/why-it-works/ and https://projectstore.dev/one-vault/
-- Privacy: https://projectstore.dev/privacy/ — no telemetry; `follow` and `close-refs` (which a story's close runs before the person's Yes) run `gh`, which reads pull requests and their files from your code host with your own login; the dashboard's page runs git and `gh` with your own setup and login: a click on the button after the preview of a move, an assignee, a handover or a new initiative, epic or story, a Save in the editor, or the drop or key of a reorder of the backlog tree, commits it in a clone of the vault of its own, Send pushes that one branch and opens one pull request, and nothing reaches the vault until a person merges that pull request; opening a story, a spec or Reports there reads the project's repository as last fetched, with no fetch, and its pull requests with `gh`, whose descriptions stay in the page's server; what the plugin runs, writes, sends and fetches is in the README: https://github.com/SmartAndPoint/ProjectStore/blob/main/README.md#what-projectstore-runs-writes-sends-and-fetches
+- Privacy: https://projectstore.dev/privacy/ — no telemetry; `follow` and `close-refs` (which a story's close runs before the person's Yes) run `gh`, which reads pull requests and their files from your code host with your own login; the dashboard's page runs git and `gh` with your own setup and login: a click on the button after the preview of a move, an assignee, a handover or a new initiative, epic or story, a Save in the editor, the drop or key of a reorder of the backlog tree, or a priority chosen or dropped on a priority lane (with no preview), commits it in a clone of the vault of its own, Send pushes that one branch and opens one pull request, and nothing reaches the vault until a person merges that pull request; opening a story, a spec or Reports there reads the project's repository as last fetched, with no fetch, and its pull requests with `gh`, whose descriptions stay in the page's server; what the plugin runs, writes, sends and fetches is in the README: https://github.com/SmartAndPoint/ProjectStore/blob/main/README.md#what-projectstore-runs-writes-sends-and-fetches
 - Repository: https://github.com/SmartAndPoint/ProjectStore
 - README: https://github.com/SmartAndPoint/ProjectStore/blob/main/README.md
 - How it works, in depth: https://github.com/SmartAndPoint/ProjectStore/blob/main/docs/how-it-works.md
@@ -392,4 +392,4 @@ Each ingredient exists elsewhere: decision records with a status (the `adrkit` c
 
 ProjectStore is open source and has no marketing budget. A star on GitHub is the main way other engineering teams find it.
 
-Version 0.30.25. Facts and figures in this document are taken from that release.
+Version 0.30.26. Facts and figures in this document are taken from that release.
