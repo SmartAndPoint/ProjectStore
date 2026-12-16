@@ -200,7 +200,7 @@ export function harnessRows({ listed, detected, presence, home = null }) {
     // ~/.config/opencode, would be reported "not found on this machine" while
     // the person is sitting in it — but not to pre-tick it. Rule 5 pre-ticks
     // a harness the project uses, or one whose CLI is on PATH beside its home
-    // (setup spec, contract 8); a home alone is a config folder, which may
+    // (install spec, contract 8); a home alone is a config folder, which may
     // outlive the program, and the person ticks the row when they mean it.
     if (p.home)
       return row(

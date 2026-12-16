@@ -1594,13 +1594,17 @@ export function plan(
   // block in AGENTS.md is no evidence that this machine's Claude Code or
   // Codex registration is ours to forget — that run keeps contract 8 and
   // refuses, naming the harnesses, as it did before the block was a signal.
-  // And a bare one only: a --surface run narrows what it takes, and
-  // `--surface agents` reaches the block by its key's prefix alone — with every
-  // reader selected here, nothing would be left outside the run to keep it for.
+  // And a bare one, or one that names the block's key: any other --surface run
+  // narrows what it takes, and `--surface agents` reaches the block by its
+  // key's prefix alone — with every reader selected here, nothing would be
+  // left outside the run to keep it for.
+  // Naming the block's own key is the named way to remove it (contract 9 as
+  // amended 2026-10-04), so `--surface agents_block` selects by it too.
+  const blockKeys = new Set([...loadHarnesses().values()].map((m) => agentsBlockRow(m)?.[0]).filter(Boolean));
   const blockOnly =
     mode === "uninstall" &&
     !globalRemoval &&
-    !(surfaces || []).length &&
+    (surfaces || []).every((x) => blockKeys.has(x)) &&
     !named.length &&
     !detected.length &&
     projectBlockFiles(projectDir).length
@@ -2582,7 +2586,11 @@ function applyKeep(p, i, { env, spawn, home, onStep = null }) {
 function applyRegistration(p, i, { env, spawn, home, onStep = null }) {
   const out = { path: i.path, action: i.action, surface: i.surface, steps: [] };
   const harness = loadHarness(i.harness);
-  const childEnv = { ...env, [homeEnvName(i.harness)]: i.home || claudeHome(home) };
+  // The home variable is exported only where it names the home outright: a
+  // base-directory variable (runtime.home_suffix) would be written back as
+  // <base>/<suffix> and relocate the config of everything the host CLI runs.
+  const homeKey = harness ? exportableHomeEnv(harness) : homeEnvName(i.harness);
+  const childEnv = homeKey ? { ...env, [homeKey]: i.home || claudeHome(home) } : { ...env };
   const s = harness.surfaces[i.surface.replace(/_others$/, "")];
   const portable = s.format === "portable-plugin-registration";
   let staged = null;
@@ -4026,8 +4034,21 @@ export function gateText(r, { verb, harnesses = [], caps: c = PLAIN, args = "" }
       ].join("\n") + "\n"
     );
   }
-  if (why === "non-tty")
-    return `Nothing written: without a terminal, a bare ${verb} refuses. Name the harness to confirm: --harness ${r.plan.detected.map((d) => d.id).join(" | ") || harnessIds().join(" | ")}\n`;
+  if (why === "non-tty") {
+    const ids = r.plan.detected.map((d) => d.id);
+    const line = `Nothing written: without a terminal, a bare ${verb} refuses. Name the harness to confirm: --harness ${ids.join(" | ") || harnessIds().join(" | ")}\n`;
+    // A bare uninstall takes the agents block (install spec, contract 23); the
+    // named run this line asks for is narrowed and keeps it while another
+    // harness reads its file, so say how the block goes too.
+    const block = r.plan.items.find(
+      (i) => i.action === "remove" && agentsBlockRow(loadHarness(i.harness))?.[0] === i.surface,
+    );
+    if (verb !== "uninstall" || !block) return line;
+    return (
+      line +
+      `A run that names harnesses keeps the agents block while another harness reads its file. To remove the block too: --harness ${ids[0] || block.harness} --surface ${block.surface}, or run uninstall at a terminal.\n`
+    );
+  }
   if (why === "declined") return "Nothing written.\n";
   // runVerb's dry run (setup's --dry-run, its rule 12).
   if (why === "dry-run") return "Nothing written: this was a dry run.\n";

@@ -2304,6 +2304,38 @@ test("install contract 6 (doctor half): a block a used harness cannot see is nam
   assert.ok(!split.some((f) => /in both CLAUDE\.md and AGENTS\.md/.test(f.message)), JSON.stringify(split));
 });
 
+// opencode is detected by its own directory, like every harness (contract 8).
+// A project that also holds `.opencode/` therefore plans opencode's block beside
+// Claude Code's, and opencode reads only AGENTS.md by itself, so a block in
+// CLAUDE.md moves (the story "opencode joins as a third harness manifest…").
+test("opencode by .opencode/: with .claude/ and the block in CLAUDE.md, a bare plan selects both and moves the block to AGENTS.md with its import, and doctor warns once that opencode does not see it; with .claude/ alone, neither", () => {
+  const { home, root } = fixture();
+  const oc = loadHarness("opencode");
+  const unseen = (fs) => fs.filter((f) => /does not see/.test(f.message));
+  const blockRowsOf = (proj, p) =>
+    p.items
+      .filter((i) => ["agents_block", "agents_block_import"].includes(i.surface) && i.action !== "skip")
+      .map((i) => [i.surface, i.action, relative(proj, i.path)]);
+  const alone = project({ claude: BLOCK + "\n" });
+  assert.deepEqual(plan(alone, { home, root }).harnesses, [SRC.id]);
+  assert.deepEqual(unseen(checkAgentsBlock(alone, { env: {}, root })), []);
+  const both = project({ claude: BLOCK + "\n" });
+  mkdirSync(join(both, oc.runtime.harness_dir));
+  const p = plan(both, { home, root });
+  assert.deepEqual(p.harnesses, [SRC.id, oc.id]);
+  assert.deepEqual(p.refusals, []);
+  assert.deepEqual(blockRowsOf(both, p), [
+    ["agents_block", "remove", "CLAUDE.md"],
+    ["agents_block", "create", "AGENTS.md"],
+  ]);
+  const moved = p.items.find((i) => i.surface === "agents_block" && i.action === "remove");
+  assert.ok(String(moved.after).includes("@AGENTS.md"), `CLAUDE.md keeps Claude Code's way to it: ${moved.after}`);
+  const w = unseen(checkAgentsBlock(both, { env: {}, root }));
+  assert.equal(w.length, 1, JSON.stringify(w));
+  assert.equal(w[0].level, "warn");
+  assert.match(w[0].message, /opencode does not see/);
+});
+
 // Through the bin, from a terminal: the bin names the project to its doctor
 // child in the harness's own vocabulary, and that must not read there as the
 // harness identifying itself — it made a terminal doctor raise a Claude Code
@@ -3376,7 +3408,8 @@ test("one block per run, uninstall of both: the block stays while a third manife
   // the shared-file rule is static manifest data — it cannot see that this
   // project has never used that harness. So the block stays, with its reason
   // and its way out, and the import goes with the file that held only it.
-  // What removes the block here is `--surface agents_block`, asserted below.
+  // What removes the block here is `--surface agents_block` (asserted at the
+  // end of the first case) or a bare run.
   const removed = [
     [SRC.id, "agents_block", "skip", "AGENTS.md"],
     [SRC.id, "agents_block_import", "remove", "CLAUDE.md"],
@@ -3408,6 +3441,17 @@ test("one block per run, uninstall of both: the block stays while a third manife
   );
   assert.ok(!existsSync(join(a.proj, "CLAUDE.md")), "CLAUDE.md held only the import");
   assert.match(chunks.join(""), /\nDone — 1 change in /);
+  // The same two harnesses with the block's key named: the block goes.
+  const forced = await runVerb("uninstall", a.proj, {
+    harnesses: ids,
+    surfaces: ["agents_block"],
+    root: ROOT,
+    home: a.home,
+    env: a.env,
+    ask: async () => "y",
+  });
+  assert.equal(item(forced.plan, "agents_block").action, "remove");
+  assert.ok(!existsSync(join(a.proj, "AGENTS.md")), "--surface agents_block takes the block a third manifest reads");
 
   // One harness of the two: the block stays, with today's reason. The import
   // stays too when it is the bridge of the harness left out — the file that
@@ -3538,6 +3582,35 @@ test("one block per run, rule 5: without a terminal, a bare uninstall's refusal 
   assert.ok(existsSync(lp.welcomed(CODEX.id)), "nothing was written");
 });
 
+test("contract 23: without a terminal, a bare uninstall that would take the agents block says a named run keeps it, and how the block goes too; the named run keeps it, naming its readers", () => {
+  const { proj } = stateProject();
+  writeFileSync(join(proj, "AGENTS.md"), BLOCK + "\n");
+  writeFileSync(join(proj, "CLAUDE.md"), "@AGENTS.md\n");
+  const run = (...args) =>
+    spawnSync(process.execPath, [join(ROOT, "bin", "projectstore.mjs"), "uninstall", ...args, "--project", proj], {
+      encoding: "utf8",
+      cwd: tmp("cwd"),
+      env: noHostEnv({ HOME: tmp("home") }),
+      timeout: 60000,
+    });
+  const bare = run();
+  assert.equal(bare.status, 1, bare.stderr);
+  assert.ok(
+    bare.stdout.includes(
+      `Nothing written: without a terminal, a bare uninstall refuses. Name the harness to confirm: --harness ${SRC.id} | ${CODEX.id}\n` +
+        `A run that names harnesses keeps the agents block while another harness reads its file. To remove the block too: --harness ${SRC.id} --surface agents_block, or run uninstall at a terminal.\n`,
+    ),
+    bare.stdout,
+  );
+  assert.equal(read(join(proj, "AGENTS.md")), BLOCK + "\n", "nothing written");
+  const named = run("--harness", SRC.id, "--harness", CODEX.id, "--json");
+  const env = JSON.parse(named.stdout);
+  const blockItem = env.result.items.find((i) => i.surface === "agents_block");
+  assert.equal(blockItem.action, "skip");
+  assert.match(blockItem.reason, /read by another harness too \(opencode\)/);
+  assert.equal(read(join(proj, "AGENTS.md")), BLOCK + "\n", "the named run keeps the block");
+});
+
 test("one block per run, no 0-byte file: after a two-harness install, uninstall of either harness with --surface agents_block deletes the emptied AGENTS.md", () => {
   for (const m of BOTH) {
     const { proj, home, env } = bothInstalled();
@@ -3663,6 +3736,18 @@ test("one block per run, rule 5, --global: a bare uninstall --global of a projec
   assert.match(bySurface.plan.refusals[0], /^No harness detected in /);
   assert.equal(asked, 0);
   assert.equal(readFileSync(join(proj, "AGENTS.md"), "utf8"), BLOCK + "\n");
+  // Naming the block's own key is the named way to remove it, so that run
+  // selects by the block and takes it.
+  const byKey = await runVerb("uninstall", proj, {
+    root: ROOT,
+    home: tmp("home"),
+    env,
+    surfaces: ["agents_block"],
+    ask: async () => "y",
+  });
+  assert.deepEqual(byKey.plan.refusals, [], "--surface agents_block");
+  assert.equal(item(byKey.plan, "agents_block").action, "remove");
+  assert.ok(!existsSync(join(proj, "AGENTS.md")), "the file held only the block");
 });
 
 test("a registration the manifest declares off is never analysed: a narrowed or --no-register run for opencode plans from a checkout's root, with no plugin cache to lean on", () => {
