@@ -159,12 +159,16 @@ export function planAgentsBlock(ctx, key, s) {
     // already gives. The union of the manifests stays the upper bound.
     const inRun = new Set(run.map((m) => m?.id));
     const outside = [...loadHarnesses().values()].filter((m) => !inRun.has(m.id));
-    const alsoRead = (file) => outside.some((m) => (agentsBlockRow(m)?.[1].files || []).includes(file));
+    const readersOf = (file) => outside.filter((m) => (agentsBlockRow(m)?.[1].files || []).includes(file));
+    const alsoRead = (file) => readersOf(file).length > 0;
     // `--surface agents_block` is the confirmation without a terminal, and a
     // terminal is asked (contract 9 as amended 2026-10-04); a bare run is the
     // whole project's. Either way the block goes and the shared-file test
-    // below is never reached.
-    const whole = (ctx.surfaces || []).includes(key) || ctx.named === false;
+    // below is never reached. A run narrowed by `--surface` is not bare,
+    // though it names no harness: `--surface agents` reaches this key only by
+    // prefix (surfaceExcluded), and asked for the agents, not for the block.
+    const bare = ctx.named === false && !(ctx.surfaces || []).length;
+    const whole = (ctx.surfaces || []).includes(key) || bare;
     for (const e of withBlock) {
       if (!whole && alsoRead(e.file)) {
         items.push({
@@ -174,7 +178,13 @@ export function planAgentsBlock(ctx, key, s) {
           entry: `projectstore:agents v${e.block.v}`,
           state: "ours-current",
           action: "skip",
-          reason: `${e.file} is read by another harness too — a per-harness uninstall leaves the project's block alone. Remove it with --surface ${key}`,
+          // The readers are named: with three manifests naming AGENTS.md, a
+          // run that names both of the person's harnesses still keeps the
+          // block for one they may never have used, and "another harness"
+          // alone left them guessing which.
+          reason: `${e.file} is read by another harness too (${readersOf(e.file)
+            .map((m) => m.display_name)
+            .join(", ")}) — a per-harness uninstall leaves the project's block alone. Remove it with --surface ${key}`,
         });
         continue;
       }

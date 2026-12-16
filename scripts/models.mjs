@@ -375,7 +375,10 @@ export function effortLevels(manifest, model, known) {
 export function offLevelNote(manifest, level, model, known) {
   if (!level) return null;
   const l = effortLevels(manifest, model, known);
-  if (!l || l.levels.some((x) => x.id === level)) return null;
+  // No list is no judgement: an empty floor (a harness whose models each name
+  // their own levels, with no catalog answer at hand) holds nothing to compare
+  // a level with, and "not one of opencode's effort levels ()" would be wrong.
+  if (!l || !l.levels.length || l.levels.some((x) => x.id === level)) return null;
   const display = manifest?.display_name || manifest?.id || "this harness";
   if (l.from === "catalog")
     return `${l.model} does not list ${level} in ${l.source || display}'s list${l.at ? ` as of ${localDate(l.at)}` : ""}; written as typed`;
@@ -391,7 +394,7 @@ export function offLevelNote(manifest, level, model, known) {
 export function standingLevelNote(manifest, agent, level, model, known) {
   if (!level) return null;
   const l = effortLevels(manifest, model, known);
-  if (!l || l.levels.some((x) => x.id === level)) return null;
+  if (!l || !l.levels.length || l.levels.some((x) => x.id === level)) return null;
   const display = manifest?.display_name || manifest?.id || "this harness";
   return l.from === "catalog"
     ? `${agent} runs at ${level}, which ${l.model} does not list in ${l.source || display}'s list${l.at ? ` as of ${localDate(l.at)}` : ""}`

@@ -270,6 +270,12 @@ test("effort AC: the notes — off Claude Code's levels (and refused at spawn), 
     "turbo is not one of Codex's effort levels (low, medium, high, xhigh, max, ultra); written as typed",
   );
   assert.equal(offLevelNote(CODEX, "ultra", "gpt-6-astra", k), null);
+  // An empty floor, with no catalog answer at hand, is no list to judge by:
+  // no note, rather than "not one of opencode's effort levels ()".
+  const OC = loadHarness("opencode");
+  assert.deepEqual(OC.agent_translation.effort.levels, []);
+  assert.equal(offLevelNote(OC, "high", "anthropic/some-model", null), null);
+  assert.equal(standingLevelNote(OC, "critic", "high", "anthropic/some-model", null), null);
   assert.equal(
     standingLevelNote(CODEX, "critic", "ultra", "gpt-5.6-luna", k),
     "critic runs at ultra, which gpt-5.6-luna does not list in Codex's list as of 2026-10-14",
@@ -629,6 +635,35 @@ test("effort AC: doctor reads the effort keys, warns on a level off the harness'
   } finally {
     if (had) process.env.CLAUDE_CODE_EFFORT_LEVEL = prev;
     else delete process.env.CLAUDE_CODE_EFFORT_LEVEL;
+  }
+});
+
+test("effort AC: an empty floor beside an effort catalog is no list to judge by — doctor warns on no level of such a harness's overlay", () => {
+  const oc = loadHarness("opencode");
+  assert.deepEqual(oc.agent_translation.effort.levels, [], "opencode declares no floor");
+  assert.ok(oc.agent_translation.effort.catalog, "only a catalog");
+  const p = project();
+  writeOverlayAt(
+    p.proj,
+    oc.runtime.overlay,
+    { default: null, per_agent: {} },
+    { default: "high", per_agent: { critic: "max" } },
+  );
+  // Doctor reads the overlay of the harness it runs under.
+  const had = Object.hasOwn(process.env, "PROJECTSTORE_HARNESS");
+  const prev = process.env.PROJECTSTORE_HARNESS;
+  process.env.PROJECTSTORE_HARNESS = oc.id;
+  try {
+    const f = checkOverlays(readConfigAt(p.proj), p.proj);
+    assert.equal(f.filter((x) => x.check === "overlay-forbidden-key").length, 0, "the overlay is read");
+    assert.deepEqual(
+      f.filter((x) => x.check === "overlay-unknown-effort").map((x) => x.message),
+      [],
+      "doctor reads no catalog, so it has nothing to hold the levels to",
+    );
+  } finally {
+    if (had) process.env.PROJECTSTORE_HARNESS = prev;
+    else delete process.env.PROJECTSTORE_HARNESS;
   }
 });
 

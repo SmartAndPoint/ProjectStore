@@ -195,12 +195,20 @@ export function harnessRows({ listed, detected, presence, home = null }) {
       return row(false, `${at} exists, but ${p.bin} is not on PATH — install ${m.display_name} first`);
     // A harness whose registration surface is off names no host CLI, so there
     // is no binary to look for and every branch above is unreachable for it.
-    // Its home is the only machine-level signal there is, and it carries the
-    // same meaning `on PATH and the home exists` carries for the others: the
-    // host has run on this machine. Read any weaker and opencode, whose home
-    // is ~/.config/opencode, would be reported "not found on this machine"
-    // while the person is sitting in it.
-    if (p.home) return row(!anyUsed, anyUsed ? `not used in this project yet; ${at} exists` : `${at} exists`);
+    // Its home is the only machine-level signal there is: enough to list it
+    // as found — read any weaker and opencode, whose home is
+    // ~/.config/opencode, would be reported "not found on this machine" while
+    // the person is sitting in it — but not to pre-tick it. Rule 5 pre-ticks
+    // a harness the project uses, or one whose CLI is on PATH beside its home
+    // (setup spec, contract 8); a home alone is a config folder, which may
+    // outlive the program, and the person ticks the row when they mean it.
+    if (p.home)
+      return row(
+        false,
+        anyUsed
+          ? `not used in this project yet; ${at} exists`
+          : `${at} exists, and ${m.display_name} has no command to check: tick it if you use it here`,
+      );
     return row(false, "not found on this machine");
   });
 }

@@ -2336,6 +2336,13 @@ test("install contract 6 (doctor half), through the bin from a terminal: a Claud
   assert.deepEqual(unseen(codexProj), [], "Codex reads AGENTS.md itself, and Claude Code is not used here");
 });
 
+test("harness: an inherited OPENCODE=1 identifies no harness while opencode declares no session marker — a Codex started from an opencode shell keeps its own overlay", () => {
+  const oc = loadHarness("opencode");
+  assert.deepEqual(oc.runtime.session_env, [], "empty until the plugin ships");
+  assert.match(oc.runtime.session_env_reason, /OPENCODE=1/, "the measurement stays on the record");
+  assert.equal(identifiedHarnessId({ OPENCODE: "1" }), null);
+});
+
 test("harness: identified from the environment means a strong signal or the session marker — never the weak ranking or the source fallback", () => {
   const codex = loadHarness("codex");
   assert.equal(identifiedHarnessId({ [SRC.runtime.session_env[0]]: "1" }), SRC.id, "a Bash tool inside a session");
@@ -2811,8 +2818,17 @@ import { SNAPSHOT, blockPlanTable } from "./fixtures/block-plans.mjs";
 //       that harness's bridge — the file it reads natively, holding only the
 //       import — where it removed it.
 // Both sides come back with the allowed differences undone, and which applied.
+// One wording is normalised away before any of that, and is no difference of
+// rule 4's: a kept block's reason names the harnesses outside the run that read
+// its file — "read by another harness too (Codex, opencode)" — where the
+// snapshot's said "read by another harness too". What is planned is the same.
 const fileOf = (p) => p.slice(p.lastIndexOf("/") + 1);
-function tolerated(want, got) {
+const unnamed = (i) =>
+  i.surface === "agents_block" && i.action === "skip" && typeof i.reason === "string"
+    ? { ...i, reason: i.reason.replace(/(read by another harness too) \([^)]*\)/, "$1") }
+    : i;
+function tolerated(want, gotNamed) {
+  const got = gotNamed.map(unnamed);
   const allowed = new Set();
   const twin = (x, side) => side.find((y) => y.surface === x.surface && y.action === x.action && y.path === x.path);
   const vanished = new Set();
@@ -3387,7 +3403,7 @@ test("one block per run, uninstall of both: the block stays while a third manife
   assert.equal(read(join(a.proj, "AGENTS.md")), BLOCK + "\n", "the block another manifest reads stays");
   assert.match(
     item(r.plan, "agents_block").reason,
-    /read by another harness too .* --surface agents_block/,
+    /read by another harness too \(opencode\) .* --surface agents_block/,
     item(r.plan, "agents_block").reason,
   );
   assert.ok(!existsSync(join(a.proj, "CLAUDE.md")), "CLAUDE.md held only the import");
@@ -3404,9 +3420,15 @@ test("one block per run, uninstall of both: the block stays while a third manife
     const b = bothInstalled();
     const narrowed = plan(b.proj, { harnesses: [m.id], mode: "uninstall", home: b.home, root: ROOT, env: b.env });
     assert.equal(item(narrowed, "agents_block").action, "skip", m.id);
+    // The reason names the readers outside the run: the other of the two, and
+    // the third manifest that names AGENTS.md.
+    const readers = [...loadHarnesses().values()]
+      .filter((x) => x.id !== m.id && x.surfaces?.agents_block?.files?.includes("AGENTS.md"))
+      .map((x) => x.display_name)
+      .join(", ");
     assert.equal(
       item(narrowed, "agents_block").reason,
-      "AGENTS.md is read by another harness too — a per-harness uninstall leaves the project's block alone. Remove it with --surface agents_block",
+      `AGENTS.md is read by another harness too (${readers}) — a per-harness uninstall leaves the project's block alone. Remove it with --surface agents_block`,
     );
     assert.equal(
       narrowed.items.filter((i) => i.surface === "agents_block_import").length,
@@ -3609,6 +3631,56 @@ test("one block per run, rule 5: a bare uninstall of a project whose only trace 
   assert.match(again.plan.refusals[0], /^No harness detected in /);
 });
 
+test("one block per run, rule 5, --global: a bare uninstall --global of a project whose only trace is the block refuses as before — the block is no evidence that a host registration is ours to forget", async () => {
+  const env = noHostEnv();
+  const proj = mkdtempSync(join(tmpdir(), "ps-block-only-global-"));
+  writeBinding(proj, JSON.stringify({ vault_path: "/tmp/nowhere", layout: "engineering" }));
+  writeFileSync(join(proj, "AGENTS.md"), BLOCK + "\n");
+  writeFileSync(join(proj, "CLAUDE.md"), "@AGENTS.md\n");
+  let asked = 0;
+  const r = await runVerb("uninstall", proj, {
+    root: ROOT,
+    home: tmp("home"),
+    env,
+    globalRemoval: true,
+    ask: async () => (asked++, "y"),
+  });
+  assert.deepEqual(r.plan.harnesses, [], "nothing selected by the block");
+  assert.equal(r.gate.why, "refused");
+  assert.match(r.plan.refusals[0], /^No harness detected in /);
+  assert.equal(asked, 0, "a refused plan asks nothing");
+  assert.equal(readFileSync(join(proj, "AGENTS.md"), "utf8"), BLOCK + "\n", "and writes nothing");
+  // Nor does a --surface run select by the block: `--surface agents` reaches
+  // it by prefix alone, and with every reader selected nothing would keep it.
+  const bySurface = await runVerb("uninstall", proj, {
+    root: ROOT,
+    home: tmp("home"),
+    env,
+    surfaces: ["agents"],
+    ask: async () => (asked++, "y"),
+  });
+  assert.deepEqual(bySurface.plan.harnesses, [], "--surface agents");
+  assert.match(bySurface.plan.refusals[0], /^No harness detected in /);
+  assert.equal(asked, 0);
+  assert.equal(readFileSync(join(proj, "AGENTS.md"), "utf8"), BLOCK + "\n");
+});
+
+test("a registration the manifest declares off is never analysed: a narrowed or --no-register run for opencode plans from a checkout's root, with no plugin cache to lean on", () => {
+  const env = noHostEnv();
+  const proj = mkdtempSync(join(tmpdir(), "ps-off-registration-"));
+  writeBinding(proj, JSON.stringify({ vault_path: "/tmp/nowhere", layout: "engineering" }));
+  const home = tmp("home");
+  for (const opts of [{ surfaces: ["agents_block"] }, { register: false }]) {
+    const p = plan(proj, { root: ROOT, home, env, harnesses: ["opencode"], ...opts });
+    assert.deepEqual(p.refusals, [], JSON.stringify(opts));
+    assert.deepEqual(
+      p.items.filter((i) => i.action !== "skip").map((i) => [i.harness, i.surface, i.action]),
+      [["opencode", "agents_block", "create"]],
+      JSON.stringify(opts),
+    );
+  }
+});
+
 test("one block per run, the critic's case: a bare uninstall of a Claude-only project a Codex session ran in takes the block, the import and Codex's welcome, and leaves prose; a narrowed run over the same block keeps it", async () => {
   const env = noHostEnv();
   // A bare uninstall is "take projectstore out of this project", and the
@@ -3681,6 +3753,47 @@ test("one block per run, the critic's case: a bare uninstall of a Claude-only pr
   });
   assert.equal(item(forced.plan, "agents_block").action, "remove");
   assert.ok(!existsSync(join(today, "AGENTS.md")), "the file held only the block");
+  // A run narrowed by --surface is not bare, though it names no harness:
+  // `--surface agents` reaches the block only by its key's prefix, and asked
+  // for the agents. The block stays, as in any narrowed run.
+  const { proj: bySurface } = stateProject();
+  writeFileSync(join(bySurface, "AGENTS.md"), BLOCK + "\n");
+  writeFileSync(join(bySurface, "CLAUDE.md"), "@AGENTS.md\n");
+  const narrowed = await runVerb("uninstall", bySurface, {
+    root: ROOT,
+    home: tmp("home"),
+    env,
+    surfaces: ["agents"],
+    ask: async () => "y",
+  });
+  assert.equal(narrowed.plan.named, false, "no harness named");
+  assert.equal(item(narrowed.plan, "agents_block").action, "skip");
+  assert.match(item(narrowed.plan, "agents_block").reason, /read by another harness too/);
+  assert.equal(read(join(bySurface, "AGENTS.md")), BLOCK + "\n");
+  // Claude Code is in this run, so its import goes, as in `uninstall
+  // --harness claude-code`: the block stays for the harnesses outside it.
+  assert.equal(item(narrowed.plan, "agents_block_import").action, "remove");
+  assert.ok(!existsSync(join(bySurface, "CLAUDE.md")), "CLAUDE.md held only the import");
+  // A bare --global is still bare: it is the project's run, plus the host's
+  // registration of each harness it selects. It selects by directory alone
+  // (contract 8), so Codex, known here only by state/codex/, is not selected
+  // and its global registration is not planned; the block goes all the same.
+  const { proj: global } = stateProject();
+  writeFileSync(join(global, "AGENTS.md"), BLOCK + "\n");
+  writeFileSync(join(global, "CLAUDE.md"), "@AGENTS.md\n");
+  const g = await runVerb("uninstall", global, {
+    root: ROOT,
+    home: tmp("home"),
+    env,
+    globalRemoval: true,
+    ask: async () => "n",
+  });
+  assert.deepEqual(g.plan.harnesses, [SRC.id], "uninstall --global keeps contract 8");
+  assert.equal(item(g.plan, "agents_block").action, "remove");
+  assert.ok(
+    !g.plan.items.some((i) => i.harness === CODEX.id),
+    "no Codex row: its global registration is not this run's",
+  );
 });
 
 test("one block per run, rule 5: a state directory makes Codex used — doctor --install warns about a block in CLAUDE.md, and the bare upgrade's plan migrates it", async () => {

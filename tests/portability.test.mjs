@@ -369,10 +369,10 @@ test("generation contract 16: the source harness is verified, so it is not exper
   assert.equal(m.output_channels.Stop.evidence, "measured");
 });
 
-// A key a harness cannot fill is null WITH its reason (contract 1, as amended
-// 2026-12-10). The pair is the whole point: every consumer reads these keys
+// A key a harness cannot fill is null WITH its reason (contract 19, added
+// 2026-12-16). The pair is the whole point: every consumer reads these keys
 // null-safe, so a bare null fails nothing and explains nothing.
-test("generation contract 1: a stated-null key carries its reason, and a bare null is refused", () => {
+test("generation contract 19: a stated-null key carries its reason, and a bare null is refused", () => {
   assert.ok(STATED_NULL_KEYS.length >= 2, "runtime.home_env and hooks.root_placeholder at least");
   for (const m of manifests()) assert.equal(statedNullProblem(m), null, `${m.id}: ${statedNullProblem(m)}`);
   // One shipped manifest still fills each key, so the string form stays checked.
@@ -536,7 +536,7 @@ test("every emitting adapter renders every command, role and passive skill deter
 // `harness/codex-code.json` — the mangling for ONE target, where rewriteBody
 // produces `harness/<target>-code.json` for every target. Planted text, so a
 // renamed alias or a second target cannot quietly stop being checked.
-test("generation contract 18: the adapter's leak check is derived from every manifest's own names", () => {
+test("generation contract 19: the adapter's leak check is derived from every manifest's own names", () => {
   const src = sourceHarness();
   const statics = [...manifests()].flatMap((m) => (m.agent_translation?.models?.static || []).map((s) => s.id));
   assert.ok(statics.length >= 4, "the source harness declares its aliases");
@@ -557,6 +557,14 @@ test("generation contract 18: the adapter's leak check is derived from every man
   // A longer word that merely contains an alias is not the alias.
   for (const text of ["the opus-like one", "opuses", "a haikuish line", "nothing of ours"])
     assert.equal(sourceVocabularyLeak(text), null, text);
+  // …but a versioned id the body rewrite re-prefixed still is: claude-opus-…
+  // leaves a rendered tree as <target>-opus-…, which no declared id matches whole.
+  for (const target of emittingHarnesses())
+    assert.match(
+      sourceVocabularyLeak(`spawn ${target.id}-opus-5-5 for it`) || "",
+      /model, environment or UI semantics/,
+      `${target.id}-opus-5-5`,
+    );
 });
 
 test("a manifest's command overrides are capability-aware, not token-rewritten Claude workflows", () => {
@@ -1418,7 +1426,7 @@ test("generation contract 1: a variable two harnesses set identifies neither (sh
 // demotion every XDG-respecting shell scores a weak hit for that harness and
 // a project with no harness directory detects as it — the CODEX_HOME failure
 // recorded above, with a far commoner variable.
-test("generation contract 1: an unbranded home variable in shared_env identifies nobody", () => {
+test("generation contract 19: an unbranded home variable in shared_env identifies nobody", () => {
   const dir = mkdtempSync(join(tmpdir(), "ps-manifests-"));
   const src = JSON.parse(readFileSync(join(MANIFEST_DIR, "claude-code.json"), "utf8"));
   writeFileSync(join(dir, "claude-code.json"), JSON.stringify(src), "utf8");

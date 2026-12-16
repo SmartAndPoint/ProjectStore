@@ -198,8 +198,11 @@ work turns on:
   `home.footer.status` and `prompt.footer`. Codex has neither surface.
 - **No model id or effort level is written into this repository.** The ids are
   the installation's — a proxy renames them, `enabled_providers` hides them —
-  so the manifest declares a catalog command and an empty static list, and the
-  clerk has no pin until the person configures one.
+  so the manifest declares an empty static list, and the clerk has no pin
+  until the person configures one. Nor is a catalog read yet: the one measured,
+  `opencode api model.list`, answers with every provider's API key in plain
+  text, and nothing reads this harness's overlay until the roles ship, so the
+  manifest records the command and leaves it off.
 - **The entry reminder has a documented home, not yet a measured one.** Claude
   Code's `Stop` can continue a turn, and so can opencode's
   `ctx.session.hook("experimental.idle", …)`: input the hook admits, such as a

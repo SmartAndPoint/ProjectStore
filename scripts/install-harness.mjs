@@ -1590,8 +1590,20 @@ export function plan(
   // run that may take the block (planAgentsBlock, `whole`). Selecting every
   // harness that has a block row leaves the block's removal planned and every
   // other surface an absent skip. `named` stays false, so the gate still asks.
+  // A project uninstall only: `--global` removes host registrations, and a
+  // block in AGENTS.md is no evidence that this machine's Claude Code or
+  // Codex registration is ours to forget — that run keeps contract 8 and
+  // refuses, naming the harnesses, as it did before the block was a signal.
+  // And a bare one only: a --surface run narrows what it takes, and
+  // `--surface agents` reaches the block by its key's prefix alone — with every
+  // reader selected here, nothing would be left outside the run to keep it for.
   const blockOnly =
-    mode === "uninstall" && !named.length && !detected.length && projectBlockFiles(projectDir).length
+    mode === "uninstall" &&
+    !globalRemoval &&
+    !(surfaces || []).length &&
+    !named.length &&
+    !detected.length &&
+    projectBlockFiles(projectDir).length
       ? harnessIds().filter((id) => agentsBlockRow(loadHarness(id)))
       : [];
   const ids = named.length ? named : detected.length ? detected.map((d) => d.id) : blockOnly;
@@ -1943,7 +1955,11 @@ export function plan(
         // never an item: a --no-register run from a checkout re-pointed the
         // status line at the checkout (the second review of the 2026-10-03
         // fixes, S1).
-        if (s.kind === "registration" && !isHostInstallRoot(root, home)) {
+        // A registration the manifest declares off has no directory and no
+        // root to decide anything with (opencode's, until its plugin ships):
+        // reading it threw `s.dir is not iterable` on every narrowed run —
+        // `--surface agents_block`, doctor's own remedy, included.
+        if (s.kind === "registration" && s.supported !== false && !isHostInstallRoot(root, home)) {
           const analyser =
             s.format === "portable-plugin-registration" ? analysePortableRegistration : analyseRegistration;
           const a = analyser(projectDir, s, { root, home, harness, env, version, fetched: ctx.fetched });

@@ -53,7 +53,12 @@ const sourceModelNames = [
 ]
   .filter((x) => typeof x === "string" && x)
   .sort();
-const SOURCE_MODEL = new RegExp(`(?<![\\w-])(?:${sourceModelNames.map(escapeRe).join("|")})(?![\\w-])`, "i");
+// A hyphen before a name does not hide it: the body rewrite turns the source's
+// first word into the target's id, so a versioned id such as claude-opus-…
+// leaves a rendered tree as <target>-opus-…, which names no declared id whole
+// and is still the source's model. A hyphen AFTER the name hides it only when a
+// word follows ("opus-like"), never a version ("opus-4").
+const SOURCE_MODEL = new RegExp(`(?<!\\w)(?:${sourceModelNames.map(escapeRe).join("|")})(?!\\w|-[a-z])`, "i");
 const SOURCE_OVERLAY_MANGLED = emittingHarnesses().map(
   (target) => `harness/${SOURCE.runtime.overlay.replaceAll(SOURCE.id.split("-")[0], target.id)}.json`,
 );

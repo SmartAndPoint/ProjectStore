@@ -932,6 +932,19 @@ test(
         [false, "not found on this machine"],
       ],
     );
+    // A harness that names no host CLI (its registration is off): its home
+    // lists it as found, and never pre-ticks it — contract 8 asks for a CLI.
+    const noCli = { ...CODEX, id: "nocli", display_name: "NoCli" };
+    const homeOnly = (detected) =>
+      harnessRows({
+        listed: [noCli],
+        detected,
+        presence: new Map([["nocli", { cli: null, home: "/h/.config/nocli", bin: null, homeDir: "/h/.config/nocli" }]]),
+        home,
+      }).map((r) => [r.ticked, r.why]);
+    assert.deepEqual(homeOnly([]), [
+      [false, "~/.config/nocli exists, and NoCli has no command to check: tick it if you use it here"],
+    ]);
     // Another harness used here: this one's CLI on PATH does not pre-tick it.
     assert.deepEqual(
       row(

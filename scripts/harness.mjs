@@ -500,15 +500,17 @@ export function stopCarrierProblem(manifest) {
   return null;
 }
 
-// ─── Keys a harness may be unable to fill (generation spec, contract 1, as
-// amended 2026-12-10) ───────────────────────────────────────────────────
+// ─── Keys a harness may be unable to fill (generation spec, contract 19,
+// added 2026-12-16) ─────────────────────────────────────────────────────
 //
 // `runtime.project_dir_env` has always been string-or-null with its reason
 // beside it: Codex exports no project directory, and a declared null says so
 // where an absent key would only look forgotten. Two more keys need the same
 // shape. `hooks.root_placeholder` and `hooks.config_file` are opencode's
 // case: it substitutes nothing into a hook command because it declares no
-// hooks at all (the ADR "opencode lifecycle surfaces ship as a plugin").
+// hooks at all: its lifecycle is reached through a plugin (the story "The
+// opencode plugin's server part registers five hooks, the commands, the
+// roles and the skills", PS-HARNESS).
 //
 // `runtime.home_env` was added here on the same reasoning — opencode's config
 // directory is $XDG_CONFIG_HOME/opencode, which looked like "no branded home
