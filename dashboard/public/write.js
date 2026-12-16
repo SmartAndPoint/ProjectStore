@@ -201,11 +201,17 @@ const writeUi = (() => {
     for (const el of document.querySelectorAll(".col-why")) el.textContent = "";
   };
   // As a drag starts, every column says whether it takes the card, and if not, why.
+  // The reasons show under body.dragging, and that class comes a tick after dragstart:
+  // shown at once, the reasons in the lanes above a card push it down, and WebKit
+  // (Safari) gives up a drag whose card is no longer under the pointer when dragstart
+  // returns. The classes and the texts below change no size, so they stay in the handler.
   function startDrag(e, what, label) {
     dragging = what;
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", label);
-    document.body.classList.add("dragging");
+    setTimeout(() => {
+      if (dragging === what) document.body.classList.add("dragging");
+    }, 0);
     for (const col of document.querySelectorAll(".col")) {
       if (typeof col._fits === "function" && col._fits()) {
         col.classList.add("drop-ok");

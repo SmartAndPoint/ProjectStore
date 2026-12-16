@@ -777,6 +777,7 @@ function loadWriteUi(write, answers = {}) {
     toast: (...a) => toasts.push(a),
     render: () => counts.render++,
     load: async () => counts.load++,
+    setTimeout,
     fetch: async (url, opts = {}) => {
       calls.push({ url, method: opts.method || "GET", headers: { ...(opts.headers || {}) }, body: opts.body ?? null });
       const a = answers[url] || { status: 200, body: { ok: true, result: null, write } };
@@ -1431,7 +1432,7 @@ test("dashboard page: Send and Discard do not open while a step runs", async () 
   assert.ok(!els["#modal"].hidden, "Send opens once the step has ended");
 });
 
-test("dashboard page: dragend clears the drop highlight, and the kept list opens when an entry needs a look", () => {
+test("dashboard page: dragend clears the drop highlight, and the kept list opens when an entry needs a look", async () => {
   const { ui, root, ctx } = loadWriteUi(
     writable(undefined, { kept: [{ branch: "dashboard/p/1", commits: null, reason: "fatal: bad object" }] }),
   );
@@ -1442,7 +1443,8 @@ test("dashboard page: dragend clears the drop highlight, and the kept list opens
   card.fire("dragstart", { dataTransfer: { setData() {} } });
   assert.ok(col.classes.has("drop-ok"), "ToDo takes the backlog story");
   assert.ok(!back.classes.has("drop-ok"), "the Backlog column does not");
-  assert.ok(ctx.document.body.classes.has("dragging"));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(ctx.document.body.classes.has("dragging"), "the reasons show a tick after dragstart");
   card.fire("dragend");
   assert.ok(!col.classes.has("drop-ok") && !col.classes.has("drop-over"), "the highlight is gone");
   assert.ok(!ctx.document.body.classes.has("dragging"));
@@ -1502,6 +1504,34 @@ test("dashboard page: on a board with lanes by epic a ToDo cell of another lane 
   card.fire("dragend");
   assert.ok(!theirs.classes.has("drop-no"));
   assert.equal(theirs.querySelector(".col-why").text, "");
+});
+
+// [dashboard-assign#12] The cells' reasons show during a drag; a drop on another lane
+// (dashboard-assign#10, dashboard-priority#6 and #7) needs a drag that starts.
+// The reasons show under body.dragging; shown inside dragstart, those of the lanes above a
+// card push it down, and WebKit (Safari) gives up a drag whose card has left the pointer.
+test("dashboard page: a drag shows the cells' reasons a tick after dragstart, and a drag that ended by then shows none", async () => {
+  const { ui, root, ctx } = loadWriteUi(writable());
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const above = new FakeEl("div", { class: "col" }, [new FakeEl("div", { class: "col-why" })]);
+  above._why = () => "A story stays in its epic. A drag does not move it to another.";
+  ui.dropColumn(above, columnOf("ToDo"), () => false);
+  const card = ui.dragCard(new FakeEl("div", { class: "card" }), STORIES[0]);
+  root.append(above, card);
+  card.fire("dragstart", { dataTransfer: { setData() {} } });
+  assert.ok(above.classes.has("drop-no"), "the cell is marked inside dragstart");
+  assert.match(above.querySelector(".col-why").text, /stays in its epic/);
+  assert.ok(!ctx.document.body.classes.has("dragging"), "nothing is shown yet: the card stays under the pointer");
+  await tick();
+  assert.ok(ctx.document.body.classes.has("dragging"), "the reasons show a tick later");
+  card.fire("dragend");
+  assert.ok(!ctx.document.body.classes.has("dragging"));
+  // A drag that WebKit gave up at once ends before the tick: the class does not come back.
+  card.fire("dragstart", { dataTransfer: { setData() {} } });
+  card.fire("dragend");
+  await tick();
+  assert.ok(!ctx.document.body.classes.has("dragging"), "an ended drag leaves the page as it was");
+  assert.ok(!above.classes.has("drop-no"));
 });
 
 test("dashboard page: a note starts with a capital only when its first word is plain prose", async () => {
