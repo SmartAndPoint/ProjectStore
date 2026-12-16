@@ -56,6 +56,7 @@ import {
   harnessForOverlay,
   harnessHome,
   exportableHomeEnv,
+  hostChildEnv,
   stopCarrier,
   stopCarrierProblem,
   STOP_CARRIERS,
@@ -69,6 +70,8 @@ import {
   STATED_NULL_KEYS,
 } from "../scripts/harness.mjs";
 import { WRITE_TOOLS, isWriteTool, layoutPaths } from "../scripts/lib.mjs";
+import { payloadOrigin } from "../scripts/surfaces.mjs";
+import { portableRegistrationPaths } from "../scripts/portable-registration.mjs";
 import { modelsProblem } from "../scripts/models.mjs";
 import { checkAdapters, renderAdapter, sourceVocabularyLeak } from "../scripts/build-adapters.mjs";
 
@@ -372,6 +375,7 @@ test("generation contract 16: the source harness is verified, so it is not exper
 // A key a harness cannot fill is null WITH its reason (contract 19, added
 // 2026-12-16). The pair is the whole point: every consumer reads these keys
 // null-safe, so a bare null fails nothing and explains nothing.
+// [generation#19]
 test("generation contract 19: a stated-null key carries its reason, and a bare null is refused", () => {
   assert.ok(STATED_NULL_KEYS.length >= 2, "runtime.home_env and hooks.root_placeholder at least");
   for (const m of manifests()) assert.equal(statedNullProblem(m), null, `${m.id}: ${statedNullProblem(m)}`);
@@ -536,7 +540,8 @@ test("every emitting adapter renders every command, role and passive skill deter
 // `harness/codex-code.json` — the mangling for ONE target, where rewriteBody
 // produces `harness/<target>-code.json` for every target. Planted text, so a
 // renamed alias or a second target cannot quietly stop being checked.
-test("generation contract 19: the adapter's leak check is derived from every manifest's own names", () => {
+// [generation#21]
+test("generation contract 21: the adapter's leak check is derived from every manifest's own names", () => {
   const src = sourceHarness();
   const statics = [...manifests()].flatMap((m) => (m.agent_translation?.models?.static || []).map((s) => s.id));
   assert.ok(statics.length >= 4, "the source harness declares its aliases");
@@ -1426,6 +1431,7 @@ test("generation contract 1: a variable two harnesses set identifies neither (sh
 // demotion every XDG-respecting shell scores a weak hit for that harness and
 // a project with no harness directory detects as it — the CODEX_HOME failure
 // recorded above, with a far commoner variable.
+// [generation#19]
 test("generation contract 19: an unbranded home variable in shared_env identifies nobody", () => {
   const dir = mkdtempSync(join(tmpdir(), "ps-manifests-"));
   const src = JSON.parse(readFileSync(join(MANIFEST_DIR, "claude-code.json"), "utf8"));
@@ -1544,6 +1550,58 @@ test("harness resolvers: home_suffix joins a base-directory variable, and absent
 // home variable so a child host CLI uses the same home; for a base variable
 // that would both double-suffix the child's own answer and relocate the config
 // of every other program the child spawns.
+// [generation#19]
+// Every reader of a harness's home goes through harnessHome and every child's
+// environment through exportableHomeEnv, measured on the shipped opencode
+// manifest — the one with a base-directory variable. Before PR #201's fix
+// three of these readers resolved the home a second way, and no shipped
+// manifest exercised them, so nothing failed.
+test("harness resolvers: every reader of a harness home takes the base-directory suffix — agentHome, a portable registration's paths, the copy-under-another-home test and a host CLI's environment", () => {
+  const oc = manifests().find((m) => m.id === "opencode");
+  const codex = manifests().find((m) => m.id === "codex");
+  assert.equal(oc.runtime.home_suffix, "opencode", "the shipped manifest this test leans on");
+  assert.equal(agentHome({ PROJECTSTORE_HARNESS: oc.id, XDG_CONFIG_HOME: "/x" }, "/h"), "/x/opencode");
+  assert.equal(agentHome({ PROJECTSTORE_HARNESS: oc.id }, "/h"), "/h/.config/opencode");
+  const paths = portableRegistrationPaths(codex.surfaces.plugin, {
+    home: "/h",
+    projectDir: "/p",
+    harness: oc,
+    env: { XDG_CONFIG_HOME: "/x" },
+  });
+  assert.equal(paths.home, "/x/opencode", "a registration's paths sit under the harness's own folder");
+  // The host CLI's environment: a base variable is inherited unchanged.
+  assert.equal(hostChildEnv(oc, { XDG_CONFIG_HOME: "/x" }, "/x/opencode").XDG_CONFIG_HOME, "/x");
+  assert.equal(hostChildEnv(codex, {}, "/c")[codex.runtime.home_env], "/c");
+  // A checkout elsewhere under $XDG_CONFIG_HOME is not under opencode's home, so
+  // its origin is still "local"; one under opencode's home is another harness's copy.
+  const xdg = mkdtempSync(join(tmpdir(), "ps-xdg-"));
+  const elsewhere = join(xdg, "other", "projectstore");
+  const underOc = join(xdg, "opencode", "projectstore");
+  for (const d of [elsewhere, underOc]) mkdirSync(d, { recursive: true });
+  const had = Object.hasOwn(process.env, "XDG_CONFIG_HOME");
+  const prev = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = xdg;
+  try {
+    const home = mkdtempSync(join(tmpdir(), "ps-xdg-home-"));
+    assert.equal(payloadOrigin(elsewhere, { home }), "local", "not under another harness's home");
+    assert.equal(payloadOrigin(underOc, { home }), null);
+  } finally {
+    if (had) process.env.XDG_CONFIG_HOME = prev;
+    else delete process.env.XDG_CONFIG_HOME;
+  }
+  // And the variable identifies no harness on the shipped manifests, read from
+  // an empty directory so the cwd's own harness folder cannot answer instead.
+  const cwd = process.cwd();
+  process.chdir(mkdtempSync(join(tmpdir(), "ps-cwd-")));
+  try {
+    resetDetection();
+    assert.notEqual(detectHarnessId({ XDG_CONFIG_HOME: "/x" }), oc.id);
+  } finally {
+    process.chdir(cwd);
+    resetDetection();
+  }
+});
+
 test("harness resolvers: a base-directory home variable is never ours to hand a child", () => {
   assert.equal(
     exportableHomeEnv({

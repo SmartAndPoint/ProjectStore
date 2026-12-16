@@ -932,6 +932,7 @@ test(
         [false, "not found on this machine"],
       ],
     );
+    // [install#24]
     // A harness that names no host CLI (its registration is off): its home
     // lists it as found, and never pre-ticks it — contract 8 asks for a CLI.
     const noCli = { ...CODEX, id: "nocli", display_name: "NoCli" };

@@ -139,6 +139,7 @@ import {
   configPath,
   childEnv,
   exportableHomeEnv,
+  hostChildEnv,
 } from "./harness.mjs";
 import { GRAMMAR_VERSION } from "./provenance.mjs";
 import {
@@ -2586,11 +2587,9 @@ function applyKeep(p, i, { env, spawn, home, onStep = null }) {
 function applyRegistration(p, i, { env, spawn, home, onStep = null }) {
   const out = { path: i.path, action: i.action, surface: i.surface, steps: [] };
   const harness = loadHarness(i.harness);
-  // The home variable is exported only where it names the home outright: a
-  // base-directory variable (runtime.home_suffix) would be written back as
-  // <base>/<suffix> and relocate the config of everything the host CLI runs.
-  const homeKey = harness ? exportableHomeEnv(harness) : homeEnvName(i.harness);
-  const childEnv = homeKey ? { ...env, [homeKey]: i.home || claudeHome(home) } : { ...env };
+  const childEnv = harness
+    ? hostChildEnv(harness, env, i.home || claudeHome(home))
+    : { ...env, [homeEnvName(i.harness)]: i.home || claudeHome(home) };
   const s = harness.surfaces[i.surface.replace(/_others$/, "")];
   const portable = s.format === "portable-plugin-registration";
   let staged = null;

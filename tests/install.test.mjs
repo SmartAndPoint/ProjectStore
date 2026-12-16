@@ -483,6 +483,7 @@ test("install contract 6: a current block is skipped, a stale one is replaced in
 
 import { analyseBlock } from "../scripts/surfaces.mjs";
 
+// [install#6]
 test("install contract 6: a stale block that is ALSO duplicated says why its entry is replaced, while the duplicate's row keeps the duplicate's words", () => {
   const { home, root } = fixture();
   const old = BLOCK.replace(`projectstore:agents v${VERSION}`, `projectstore:agents v${VERSION - 1}`);
@@ -2308,6 +2309,7 @@ test("install contract 6 (doctor half): a block a used harness cannot see is nam
 // A project that also holds `.opencode/` therefore plans opencode's block beside
 // Claude Code's, and opencode reads only AGENTS.md by itself, so a block in
 // CLAUDE.md moves (the story "opencode joins as a third harness manifest…").
+// [install#8]
 test("opencode by .opencode/: with .claude/ and the block in CLAUDE.md, a bare plan selects both and moves the block to AGENTS.md with its import, and doctor warns once that opencode does not see it; with .claude/ alone, neither", () => {
   const { home, root } = fixture();
   const oc = loadHarness("opencode");
@@ -3401,6 +3403,7 @@ test("one block per run, the roster: plan(…, { layout }) renders that layout's
   assert.notEqual(named.after, bound.after);
 });
 
+// [install#23]
 test("one block per run, uninstall of both: the block stays while a third manifest reads AGENTS.md, one import removal, the emptied file deleted, DONE counts one; one harness alone keeps the block, and Codex's alone keeps Claude Code's bridge; prose in AGENTS.md stays", async () => {
   const ids = BOTH.map((m) => m.id);
   // Naming every harness the PROJECT uses is not naming every harness that
@@ -3582,6 +3585,7 @@ test("one block per run, rule 5: without a terminal, a bare uninstall's refusal 
   assert.ok(existsSync(lp.welcomed(CODEX.id)), "nothing was written");
 });
 
+// [install#23]
 test("contract 23: without a terminal, a bare uninstall that would take the agents block says a named run keeps it, and how the block goes too; the named run keeps it, naming its readers", () => {
   const { proj } = stateProject();
   writeFileSync(join(proj, "AGENTS.md"), BLOCK + "\n");
@@ -3681,6 +3685,7 @@ test("one block per run, rule 5: a bare uninstall selects by directory or state 
   );
 });
 
+// [install#23]
 test("one block per run, rule 5: a bare uninstall of a project whose only trace is the block selects every harness that reads it — nothing to detect, and the block still goes", async () => {
   const env = noHostEnv();
   const proj = mkdtempSync(join(tmpdir(), "ps-block-only-"));
@@ -3704,6 +3709,7 @@ test("one block per run, rule 5: a bare uninstall of a project whose only trace 
   assert.match(again.plan.refusals[0], /^No harness detected in /);
 });
 
+// [install#23]
 test("one block per run, rule 5, --global: a bare uninstall --global of a project whose only trace is the block refuses as before — the block is no evidence that a host registration is ours to forget", async () => {
   const env = noHostEnv();
   const proj = mkdtempSync(join(tmpdir(), "ps-block-only-global-"));
@@ -3750,6 +3756,7 @@ test("one block per run, rule 5, --global: a bare uninstall --global of a projec
   assert.ok(!existsSync(join(proj, "AGENTS.md")), "the file held only the block");
 });
 
+// [install#24]
 test("a registration the manifest declares off is never analysed: a narrowed or --no-register run for opencode plans from a checkout's root, with no plugin cache to lean on", () => {
   const env = noHostEnv();
   const proj = mkdtempSync(join(tmpdir(), "ps-off-registration-"));
@@ -3766,6 +3773,7 @@ test("a registration the manifest declares off is never analysed: a narrowed or 
   }
 });
 
+// [install#23]
 test("one block per run, the critic's case: a bare uninstall of a Claude-only project a Codex session ran in takes the block, the import and Codex's welcome, and leaves prose; a narrowed run over the same block keeps it", async () => {
   const env = noHostEnv();
   // A bare uninstall is "take projectstore out of this project", and the

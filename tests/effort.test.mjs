@@ -638,6 +638,7 @@ test("effort AC: doctor reads the effort keys, warns on a level off the harness'
   }
 });
 
+// [generation#20]
 test("effort AC: an empty floor beside an effort catalog is no list to judge by — doctor warns on no level of such a harness's overlay", () => {
   const oc = loadHarness("opencode");
   assert.deepEqual(oc.agent_translation.effort.levels, [], "opencode declares no floor");

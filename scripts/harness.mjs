@@ -802,6 +802,14 @@ export function exportableHomeEnv(manifest) {
   return r.home_env && !r.home_suffix ? r.home_env : null;
 }
 
+// The environment a host CLI runs in: ours, with the harness home pinned where
+// the manifest's variable names the home outright. A base-directory variable
+// is inherited unchanged (exportableHomeEnv).
+export function hostChildEnv(manifest, env, home) {
+  const key = exportableHomeEnv(manifest);
+  return key ? { ...env, [key]: home } : { ...env };
+}
+
 // The harness's own config directory (~/.claude, ~/.codex, …). Almost always
 // the default under $HOME, but the harness's home variable relocates it — and
 // a consumer that hardcodes the default silently resolves nothing for those

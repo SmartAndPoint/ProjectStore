@@ -385,6 +385,7 @@ test("models: catalog text is cleaned of control characters and escapes when it 
 // 2026-12-10 on opencode v2.4.4, where `claude-opus-5-5` is served by two
 // providers on one install. Shaped exactly like a real `opencode api
 // model.list` row, including the `variants` the effort catalog reads.
+// [generation#20]
 test("models: an id of several field paths is joined, and a missing part drops the entry", () => {
   const fields = { list: "data", id: ["providerID", "id"], join: "/", label: "name", family: "family" };
   const rows = entriesOf(
