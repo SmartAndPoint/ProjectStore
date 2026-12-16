@@ -59,6 +59,20 @@ export const ROWS = Object.freeze({
       "AGENTS.md rather than CLAUDE.md is the defect measured on the smoke " +
       "stand 2026-09-07, where the rules had to be pasted in by hand.",
   }),
+  opencode: Object.freeze({
+    writes: Object.freeze(["AGENTS.md"]),
+    why:
+      "The same one file as Codex, for a different reason: every surface this " +
+      "manifest declares is stated and off, so the only thing an install has " +
+      "to write is the block — which opencode reads from AGENTS.md natively, " +
+      "with no import and no registration. Observed 2026-12-11 on this stand, " +
+      "whose bound project has the status line asked for and no AGENTS.md yet: " +
+      "the plan is one `create` row and eight skips, and it refuses nothing — " +
+      "in a project that already holds the block the same run is one " +
+      "`unchanged` row instead. The row is what proves the " +
+      "manifest is inert — when the plugin lands, this list grows and that " +
+      "growth is the diff to read.",
+  }),
 });
 
 // The row, or a failure that says what to do about it. A manifest without a row
@@ -140,10 +154,12 @@ export function sharedProject({ vault = "/tmp/nowhere" } = {}) {
 //
 // KNOWN LIMIT, recorded rather than hidden: `fakeInstall` builds a cache root
 // in the SOURCE harness's shape for every harness, because that is the only
-// cache layout that has been measured. It costs nothing today — the only
-// non-source harness has a single markdown-block surface, which does not read
-// the root's shape — but the first harness with an `mjs` or `json-entry`
-// surface will have its row measured against Claude Code's cache layout and
+// cache layout that has been measured. It costs nothing today — every
+// non-source harness installs a single markdown-block surface, which does not
+// read the root's shape. opencode DECLARES a `json-entry` surface (mcp) and
+// is the first to do so, but it is `supported: false`, so no row measures it;
+// the day that surface turns on, its row will be measured against Claude
+// Code's cache layout and
 // `isPluginCacheRoot` will be answering Claude Code's question. Measure that
 // harness's real cache root before trusting its row.
 export function stand(version = "0.28.0") {

@@ -53,6 +53,7 @@
   "node_modules/projectstore/docs/web-page.md",
   "node_modules/projectstore/harnesses/claude-code.json",
   "node_modules/projectstore/harnesses/codex.json",
+  "node_modules/projectstore/harnesses/opencode.json",
   "node_modules/projectstore/hooks/band-state.d.ts",
   "node_modules/projectstore/hooks/band.tsx",
   "node_modules/projectstore/hooks/hooks.json",

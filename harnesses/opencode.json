@@ -1,0 +1,287 @@
+{
+  "_comment": "Harness capability manifest — opencode. EMITS NOTHING YET: `emit` is false and every surface is `supported: false` with its reason, so this file is checked by the schema test and read by detection, doctor, setup and the agents block, while nothing is rendered or installed. The surfaces turn on one story at a time (the epic PS-HARNESS): the plugin's server part, then its TUI part; the MCP entry lands with the story \"The json-entry analyser reads the file and the pointer a manifest names, not the status line's\". Measured on opencode v2.4.4, 2026-12-10/11, by a session running inside it; every value that was not observed is null or absent with a reason, never guessed. opencode's extension model is unlike both shipped harnesses: there is no hook subprocess, no plugin-root variable and no hooks file — a plugin is JavaScript loaded into the shared server, and the lifecycle registrations are calls it makes (the story \"The opencode plugin's server part registers five hooks, the commands, the roles and the skills\", PS-HARNESS).",
+  "id": "opencode",
+  "display_name": "opencode",
+  "emit": false,
+  "emit_reason": "True from the story \"The opencode plugin's server part registers five hooks, the commands, the roles and the skills\", which is the first to render adapters/opencode/. Until then output_dir names where a tree WILL go, and the generator writes nothing: contract 2's committed-tree assertion covers emitting manifests only.",
+  "source_layout": false,
+  "output_dir": "adapters/opencode",
+  "docs": "https://opencode.ai/docs/",
+  "verified": null,
+  "verified_reason": "Null, and it stays null until the story \"A live run verifies every opencode surface and the shell publishes\" exercises every installed surface in one session: the skeleton at start, the activity log on a write, the entry reminder at idle, the survival packet across a compaction, the status row, the band, a workflow command, a role spawn and a passive skill. docs/harnesses.md derives the label experimental from this field (contract 16), and tests/portability.test.mjs enforces the pairing in both directions. What HAS been measured is recorded per field; what has not is null with a reason. No surface is installed at this version, so there is nothing a live run could verify yet.",
+  "runtime": {
+    "detect_env": ["PROJECTSTORE_OPENCODE_PLUGIN_ROOT"],
+    "detect_env_reason": "Only the variable our own plugin sets. detect_env answers \"which harness LAUNCHED this process\", and opencode's own markers cannot: OPENCODE, OPENCODE_SESSION_ID and OPENCODE_TERMINAL are all exported to child processes (measured 2026-12-11 — a plain `bash -c` from a session sees OPENCODE=1), so they mark \"something running under an opencode session\", which a Claude Code run started from an opencode terminal is too. Listing them would make that run detect as opencode and take the wrong write-tool vocabulary for the whole session. They are session markers, and live in session_env where that is the question being asked. XDG_CONFIG_HOME is absent for a different reason again: it is nobody's brand (shared_env below).",
+    "project_dir_env": null,
+    "project_dir_env_reason": "opencode exports no project-directory variable, measured in the same session. A plugin is told its location directly — `ctx.location.directory`, with `ctx.location.project` beside it — and the plugin passes that to the core when it spawns one, so the project never has to be inferred. Null, not absent: the omission is a decision on the record.",
+    "plugin_root_env": "PROJECTSTORE_OPENCODE_PLUGIN_ROOT",
+    "plugin_root_env_reason": "A name WE set, not one opencode exports — it has none, because a plugin is loaded into the shared server rather than spawned as a process. The plugin resolves its own root from `import.meta.url` and exports this variable to every core command it runs, which is also what makes the harness strongly identifiable (contract 1: a manifest must keep one strong variable no other manifest shares). A core run without it falls back to detection's other evidence.",
+    "home_env": "XDG_CONFIG_HOME",
+    "home_suffix": "opencode",
+    "home_default": ".config/opencode",
+    "home_reason": "opencode's config directory is $XDG_CONFIG_HOME/opencode, falling back to $HOME/.config/opencode. Measured 2026-12-10: `opencode debug paths` answers config /root/.config/opencode with the variable unset, and `XDG_CONFIG_HOME=/tmp/x opencode debug paths` answers /tmp/x/opencode. The variable names the BASE the home sits under, not the home — which is what home_suffix exists for, and why this harness is the first to declare one. home_default already ends in the suffix, so set and unset name the same folder.",
+    "harness_dir": ".opencode",
+    "harness_dir_reason": "opencode's own directory in a project: where its project config, agents, commands, skills and plugins live. Never where projectstore's config lives — that is <project>/.projectstore/, one for every harness (the layout ADR).",
+    "overlay": "opencode",
+    "overlay_reason": "The file under <project>/.projectstore/harness/ carrying this harness's agents block. Separate from the others because a model name is harness-specific, and here it is installation-specific too (the ADR \"Agent model lists are read from each harness's own catalog, declared in its manifest and cached for a day\").",
+    "shared_env": ["XDG_CONFIG_HOME"],
+    "shared_env_reason": "XDG_CONFIG_HOME is not another harness's name — it is NOBODY's, a base-directory convention most of the machine honours. Declared here it is demoted out of the weak signal list for every manifest, so a shell that exports it scores for no harness at all. Without the demotion, every XDG-respecting process would weakly hit opencode, and a project with no harness directory would detect as opencode and take the wrong write-tool vocabulary for the whole session — the CODEX_HOME failure recorded in harness.mjs's ranked(), with a far commoner variable. This generalises contract 1's \"a variable two harnesses both set identifies neither\" to \"a variable that is nobody's brand identifies nobody\".",
+    "session_env": [],
+    "session_env_reason": "Empty until the plugin ships, though measured. OPENCODE=1 marks a shell running inside a session (measured 2026-12-10), and it is exported to child processes (measured 2026-12-11): a plain `bash -c` sees it, so it names the session an invocation sits under, not the harness that launched the core. Declared, it outranks the shell that bundles the core when a person starts Codex from an opencode terminal: Codex's role skill asks `agents model <role>` with no --harness, and the inherited marker would answer with opencode's overlay, which names no model a Codex agent can take. With nothing of ours running inside opencode yet there is nothing for the marker to identify, so it waits for the story \"The opencode plugin's server part registers five hooks, the commands, the roles and the skills\" (PS-HARNESS), together with the fix of that precedence: the story \"An inherited session marker no longer names the host a session was launched from\" (PS-HARNESS). Of the measurement: OPENCODE_TERMINAL is deliberately NOT listed: it marks the TUI specifically, and `opencode run`, ACP and the desktop app are unmeasured for it, so a core run from those would read as outside a session. It is a session marker, not a strong detection signal, for the same reason: a Claude Code run started from an opencode terminal carries it too.",
+    "registration_defer_env": [],
+    "registration_defer_env_reason": "Empty, and for a different reason than the other manifests: there is no host registry to rewrite. A plugin is a directory under .opencode/plugins/ or a package named in opencode.json(c), and opencode watches both and reloads on save — no CLI mutates a lock file, so no registration can be torn between a live session and an installer. session_env already defers what the shared deferral rule covers. Present as an empty array so an absent key is never a forgotten one.",
+    "agent_overrides": [],
+    "agent_overrides_reason": "No environment variable is known to override a subagent's model or effort, as CLAUDE_CODE_SUBAGENT_MODEL and CLAUDE_CODE_EFFORT_LEVEL do on Claude Code. An empty list is the stated absence; a variable found later is added here, not branched on."
+  },
+  "tools": {
+    "write_tools": ["write", "edit", "patch"],
+    "write_tools_reason": "opencode's own file-writing tools, from its tools reference (read 2026-12-10): `write` creates or replaces, `edit` replaces text in place, `patch` applies one multi-file patch and is offered only to models that support it. `shell` writes too and is excluded for the same reason the other manifests exclude Bash — a shell call is not a declared write, and counting it would make every command an edit.",
+    "path_fields": ["path"],
+    "path_fields_reason": "`read`, `write` and `edit` all name their target in `path`. DOCUMENTED, not measured: no hook payload has been captured yet (the probe story does that).",
+    "patch_envelope_field": "patchText",
+    "patch_envelope_field_reason": "`patch` carries its paths inside `patchText`, in `*** Add File:` / `*** Update File:` / `*** Delete File:` sections — the SAME envelope Codex's apply_patch uses, so toolPaths() already parses it with no new code and no opencode branch.",
+    "approval_tool": "question",
+    "approval_tool_reason": "opencode's structured-choice tool, which asks the person a question with preset options — the role AskUserQuestion plays on Claude Code. DOCUMENTED from the tools reference; never yet exercised by anything of ours.",
+    "known_non_write_tools": [
+      "read",
+      "glob",
+      "grep",
+      "shell",
+      "webfetch",
+      "websearch",
+      "question",
+      "skill",
+      "subagent",
+      "execute",
+      "automation",
+      "task",
+      "todowrite"
+    ],
+    "known_non_write_tools_reason": "The rest of the documented tool surface. `subagent` is how opencode spawns a child session, and `skill` is how a model loads a skill by id — the two that matter for the roles and the workflow skills."
+  },
+  "hooks": {
+    "config_file": null,
+    "config_file_reason": "opencode declares no hooks in configuration at all. Its published config schema has 51 top-level keys (https://opencode.ai/config.json, read 2026-12-13; it carries `plugin` and `plugins`, and no `hooks`). Lifecycle interception is a call a loaded plugin makes — ctx.session.hook, ctx.tool.hook, ctx.permission.hook — so there is no file for the generator to render and renderHooks is skipped for this harness (the story \"The opencode plugin's server part registers five hooks, the commands, the roles and the skills\", PS-HARNESS).",
+    "events": {
+      "SessionStart": "session.hook:context",
+      "PreToolUse": "tool.hook:execute.before",
+      "PostToolUse": "tool.hook:execute.after",
+      "Stop": "session.hook:experimental.idle",
+      "PreCompact": "session.hook:compaction"
+    },
+    "events_reason": "The mapping, not a file: with hooks.config_file null there is nothing for the generator to render, and renderHooks is skipped for this harness. The map is documentation of which opencode registration each of the source harness's five events becomes, and it is what output_channels is CHECKED against — portability contract 1 asserts a channel slot per event, and an empty map would have dropped that check for the one harness whose channels are least known (the story \"The opencode plugin's server part registers five hooks, the commands, the roles and the skills\", PS-HARNESS; it shipped empty once, and the review of 2026-12-13 caught it). Stop is the least known: its registration exists, but whether it can continue the turn is unmeasured, which is why output_channels.Stop.carrier is null and the story \"A probe plugin measures opencode's six lifecycle registrations\" settles it. Each value is the registration recorded in that event's own output_channels note, written once there and summarised here.",
+    "root_placeholder": null,
+    "root_placeholder_reason": "Nothing substitutes a plugin root into a command string here, because no command string is registered: the plugin runs in-process and resolves its own location from `import.meta.url`. Null rather than absent, so the gap is a decision.",
+    "root_placeholder_literal": false,
+    "_root_placeholder_literal_comment": "Vacuous while root_placeholder is null — nothing is substituted either way — and false is the honest reading: there is no placeholder for a host to pass through."
+  },
+  "output_channels": {
+    "_comment": "Every row is DOCUMENTED, never measured: no payload has been captured from opencode, and the story \"A probe plugin measures opencode's six lifecycle registrations\" exists to change that. `carrier` is null on both rows that take one, which stopCarrierProblem and preCompactCarrierProblem require while evidence is not `measured` — so this manifest cannot claim a working entry reminder or survival packet, which is the point. `fields` names the mutable keys of the event object each registration receives, since there is no hookSpecificOutput envelope here: a plugin mutates the event in place.",
+    "SessionStart": {
+      "fields": ["system", "messages", "tools", "options"],
+      "system_message": null,
+      "decision": null,
+      "evidence": "documented",
+      "note": "ctx.session.hook(\"context\") runs for the agent loop, including tool-driven continuations, and a plugin pushes onto `event.system` to add instructions to the outgoing model call. It is NOT a session-start event: it fires per model request, so the skeleton has to be gated to the session's first call by the plugin itself. Changes affect only the outgoing call, not persisted history."
+    },
+    "PreToolUse": {
+      "fields": ["input"],
+      "system_message": null,
+      "decision": null,
+      "evidence": "documented",
+      "note": "ctx.tool.hook(\"execute.before\") inspects or replaces tool input before execution. It carries no decision: refusing a call is a separate domain, ctx.permission.hook(\"evaluate\"), whose event has `effect` (allow | ask | deny) and `message`. The two are recorded apart rather than merged, because a plugin that wants both must register both."
+    },
+    "PostToolUse": {
+      "fields": ["result", "error"],
+      "system_message": null,
+      "decision": null,
+      "evidence": "documented",
+      "note": "ctx.tool.hook(\"execute.after\") sees a completed or failed call: `event.status` is completed or error, and a completed one's `event.result.metadata` is mutable. Whether a failed write fires it at all is unmeasured — on Codex a failed apply_patch does not."
+    },
+    "Stop": {
+      "fields": [],
+      "system_message": null,
+      "decision": null,
+      "carrier": null,
+      "evidence": "documented",
+      "note": "The hook EXISTS, and it is documented to do what this channel needs: `ctx.session.hook(\"experimental.idle\", …)`. From @opencode/plugin@2.5.1 (dist/promise/session.d.ts, SessionHooks member `experimental.idle`, read 2026-12-13): it \"runs when a Session finishes model work and has no pending input, just before it goes idle\", does NOT run after interruption, failure or a manual compaction, and — the load-bearing sentence — \"input admitted by the hook, such as a synthetic message, runs in the same execution instead of the Session going idle\". That is Claude Code Stop's continuation, by another name: the vehicle is ctx.session.synthetic, and `event.background` lists shell and subagent work still running, so a reminder can wait for it and simply return. An EARLIER READ OF THIS FILE SAID THE OPPOSITE — \"there is no session hook for idle, the word idle appears nowhere\" — because the only @opencode/plugin on that machine was the 2.0.25 copy in a plugin's cache, whose SessionHooks genuinely has no idle member of any kind. The lesson is in the method, not the fact: a plugin API was read from whatever version happened to be cached instead of from the published package. The carrier stays null all the same, because it is DOCUMENTED and not measured, and stopCarrierProblem admits a non-null carrier only on evidence measured. The probe story turns this into a carrier or into a stated gap; it is no longer an open question about whether a route exists."
+    },
+    "PreCompact": {
+      "fields": ["messages", "result"],
+      "system_message": null,
+      "decision": null,
+      "carrier": null,
+      "evidence": "documented",
+      "note": "ctx.session.hook(\"compaction\") runs for checkpoint summaries: `event.messages` is the transcript being summarised, opencode appends its own summary prompt after hooks run, and setting `event.result` records the compaction instead of calling the model. Richer than either shipped harness — Claude Code's PreCompact discards systemMessage and carries its line on raw stdout — but unmeasured, so the carrier stays null."
+    }
+  },
+  "surfaces": {
+    "_comment": "Every surface but the agents block is supported:false at this version, each with the reason it is not on YET rather than a reason it cannot be. They turn on one story at a time, and the coverage invariant (contract 9) sees a stated omission rather than a surface that quietly does not exist.",
+    "agents_block": {
+      "supported": true,
+      "kind": "shared",
+      "format": "markdown-block",
+      "scope": "project",
+      "scope_reason": "opencode reads AGENTS.md from the project root and combines it with files nearer the work; the block is per project, as on every harness.",
+      "files": ["AGENTS.md"],
+      "reads_natively": "AGENTS.md",
+      "reads_natively_reason": "opencode reads AGENTS.md by itself, from the workspace directory toward the home directory, and loads a directory's CLAUDE.md only where that directory has no AGENTS.md — so AGENTS.md always wins and no bridge of ours is needed or wanted. One entry, as on Codex: placement and native reading coincide. This is the one surface that works at this version, because it needs nothing installed.",
+      "source": "templates/claude-md-block.md.tmpl",
+      "marker": {
+        "open": "<!-- projectstore:agents v",
+        "close": "<!-- /projectstore:agents -->"
+      }
+    },
+    "commands": {
+      "supported": false,
+      "kind": "host",
+      "scope": "project",
+      "scope_reason": "opencode discovers commands from .opencode/commands/ in the project and from its global config directory; ours would be project-scoped, beside the vault binding they act on.",
+      "why_unsupported": "Ships with the plugin's server part, which registers them through ctx.command.transform rather than writing files. opencode DOES read .opencode/commands/<name>.md — nested paths become `/projectstore/doctor` — and that route needs no plugin; it is not taken because the commands must resolve the bundled core's path, which a static markdown file cannot do and a plugin can."
+    },
+    "agents": {
+      "supported": false,
+      "kind": "host",
+      "scope": "project",
+      "scope_reason": "opencode discovers agents from .opencode/agents/ and from its global config directory.",
+      "why_unsupported": "Ships with the plugin's server part. Unlike Codex, opencode has real subagents a plugin can register — ctx.agent.transform with mode `subagent`, a system prompt, a model and permissions — so the roles land as native agents rather than as orchestration skills, and this is the first harness besides the source where a role carries its own model."
+    },
+    "skills": {
+      "supported": false,
+      "kind": "host",
+      "scope": "project",
+      "scope_reason": "opencode discovers skills from .opencode/skills/ and, for compatibility, from .claude/skills and .agents/skills.",
+      "why_unsupported": "Ships with the plugin's server part, through ctx.skill.transform. Note that opencode already reads .claude/skills natively, so a Claude Code installation in the same project exposes its skills here with nothing installed — which is a reason to register ours explicitly rather than rely on a path another harness owns."
+    },
+    "hooks": {
+      "supported": false,
+      "kind": "host",
+      "scope": "user",
+      "scope_reason": "A plugin is loaded by the shared server, so its registrations are live for every session that server runs, not for one project.",
+      "why_unsupported": "Ships with the plugin's server part, and only for the registrations the probe story measures. There is no hooks file to install (hooks.config_file is null): these are calls a loaded plugin makes."
+    },
+    "statusline": {
+      "supported": false,
+      "kind": "host",
+      "scope": "user",
+      "scope_reason": "The TUI draws it; nothing is written into a project to make it appear.",
+      "why_unsupported": "Ships with the plugin's TUI part, as ctx.ui.slot({ append: \"home.footer.status\" }). opencode is the first harness besides the source with a status-line surface at all — Codex has none — but a slot claimed by a plugin is not a settings entry, so none of the json-entry wiring applies; the opt-in flag still lives in the binding (`statusline.enabled` in projectstore.json), and the TUI part reads it."
+    },
+    "band": {
+      "supported": false,
+      "kind": "host",
+      "scope": "user",
+      "scope_reason": "The TUI draws it; nothing is written into a project to make it appear.",
+      "why_unsupported": "Ships with the plugin's TUI part, as ctx.ui.slot({ append: \"prompt.footer\" }). The rules it draws by already live in the Node-free scripts/band-shared.mjs and scripts/stages.mjs, which is what makes a second renderer possible — opencode's TUI is solid-js, Claude Code's is the host's own atom/read/update, and no rule may move into either."
+    },
+    "mcp": {
+      "supported": false,
+      "kind": "shared",
+      "format": "json-entry",
+      "scope": "project",
+      "scope_reason": "An entry under mcp.servers in the project's opencode.json(c), which the person co-owns — one server bound to one project.",
+      "file": "opencode.json",
+      "marker": {
+        "pointer": "mcp.servers.projectstore"
+      },
+      "marker_reason": "The one entry of the file that is ours; everything outside it is the person's and is never touched. A FULL dotted path, three segments deep — the analyser today reads only the first segment and defaults the pointer to the status line's, which is the reason this surface is not supported yet.",
+      "why_unsupported": "Ships with the story that generalises the json-entry analyser: that analyser is today the status line wearing a generic name — it defaults its pointer to statusLine.command and compares entry.command — so it cannot yet address mcp.servers.projectstore. Nothing about opencode blocks it; the analyser does."
+    },
+    "plugin": {
+      "supported": false,
+      "kind": "registration",
+      "scope": "user",
+      "scope_reason": "A package plugin is installed into the global config directory by opencode's own CLI; a local plugin is a directory the person points at. Either way it is the server's, not one project's.",
+      "why_unsupported": "Ships with the plugin's server part. Note how much simpler this is than the other harnesses: a directory under .opencode/plugins/ is discovered with no registration at all, opencode watches it and reloads on save, and `opencode plugin add` exists for the published-package route. There is no marketplace to stage, no lock file, and no cache to read back."
+    }
+  },
+  "capabilities": {
+    "statusline": false,
+    "statusline_reason": "False until the TUI part ships the slot. hasStatusLine() reads surfaces.statusline, so configure offers nothing for it meanwhile.",
+    "interactive_approval_tool": true,
+    "interactive_approval_tool_reason": "The `question` tool asks the person a question with preset options. DOCUMENTED.",
+    "permission_decision_hook": "permission.evaluate",
+    "permission_decision_hook_reason": "Where a refusal is decided here: ctx.permission.hook(\"evaluate\"), which runs after configured rules and before the action or its prompt, and may set effect to allow, ask or deny with a message. An explicit configured deny is final and never reaches the hook.",
+    "subagent_tool_allowlist": true,
+    "subagent_tool_allowlist_reason": "An agent's permissions are rules on its definition, and a parent's `subagent` permission decides which agents it may launch. DOCUMENTED.",
+    "subagent_model_per_invocation": false,
+    "subagent_model_per_invocation_reason": "A subagent's model comes from its own definition (`model`, with an optional `#variant`), not from a value passed at spawn — the opposite of both shipped harnesses, where the role skills pass the overlay's model per invocation. So the overlay must reach the agent DEFINITION, which the story \"The opencode plugin's server part registers five hooks, the commands, the roles and the skills\" does through ctx.agent.transform.",
+    "session_rename": null,
+    "session_rename_reason": "opencode CAN rename a session — `session.rename`, from the command palette or a keybind — but this key holds a form the offer prints FILLED, with <name> substituted, and there is no such form here: the action opens its own prompt rather than taking a typed argument, and `opencode session` on the CLI has list, delete, export and import but no rename. A command id is not a form a person can be shown with their title already in it, so the honest value is null and this harness gets no session-name offer. Null with a reason, not an invented form.",
+    "bind_inherit": false,
+    "bind_inherit_reason": "The core's bind verb has no inherit path; only Claude Code's command does. An unbound worktree is told the explicit vault, as on Codex."
+  },
+  "rewrites": [],
+  "ui_vocabulary": [],
+  "ui_vocabulary_reason": "Empty while nothing is rendered for this harness: the list exists so another harness's tree can be refused words only this one understands, and there is no tree yet. It is filled by the server-part story with the affordances its rendered text names.",
+  "install": {
+    "mechanism": "a plugin directory opencode discovers, or a published package named in opencode.json(c)",
+    "why_not_scripted": "Nothing is installed at this version. When the plugin ships, the local route needs no registration at all — opencode discovers .opencode/plugins/<name>/ and reloads it on save — and the published route is `opencode plugin add <package>`, which edits the global config itself.",
+    "steps": [],
+    "steps_reason": "Empty while no surface installs. The front door stays `npx projectstore setup`, which plans every harness it finds; opencode contributes only the AGENTS.md block until the plugin lands.",
+    "next": [],
+    "notes": [
+      "opencode reloads config, agents, commands, skills and plugins on save — no restart is needed for any of them, unlike every other harness here.",
+      "The plugin runs in the SERVER, which may be remote (--server) or private (--standalone). The vault must be reachable from the server's filesystem, not the client's."
+    ],
+    "docs": "https://github.com/SmartAndPoint/ProjectStore#install"
+  },
+  "update_hint": {
+    "line": "Update from a terminal in this project:\n{upgrade}",
+    "welcome": [
+      "**About future updates**: from a terminal in this project, run:",
+      "",
+      "```",
+      "{upgrade}",
+      "```",
+      "",
+      "opencode reloads plugins when their files change, so no restart is needed. See https://github.com/SmartAndPoint/ProjectStore#upgrading for details."
+    ],
+    "reason": "What the first-run welcome and its one-line notice say about updates (contract 18): `{upgrade}` is filled with the core's upgrade for this harness at latest, so what is printed runs as printed. The restart sentence the other harnesses carry is deliberately absent — opencode watches its config and plugin directories and reloads on save."
+  },
+  "update_instructions": "From a terminal in the project:\n\n```\nnpx projectstore@<version> upgrade --harness opencode\n```\n\nopencode reloads a changed plugin itself, so nothing has to be restarted; a package plugin pinned to an exact version stays pinned until the configured target moves.",
+  "agent_translation": {
+    "carries_model": true,
+    "carries_model_reason": "An opencode agent definition carries `model` (provider/model, with an optional #variant) and the surface we would ship IS that definition — unlike Codex, whose plugin agents/ entry reaches nothing. But the model is read from the definition at spawn rather than passed per invocation (capabilities.subagent_model_per_invocation is false), so the overlay has to reach the definition itself.",
+    "cheap_model": null,
+    "cheap_model_evidence": "chosen",
+    "cheap_model_reason": "NULL, deliberately, and this is the first manifest with no clerk pin. Both shipped harnesses pin one because each publishes a global model list; opencode publishes none — its ids are the installation's. Measured 2026-12-10: `opencode models` returned 23 models from three providers on the measuring machine, the `anthropic` ids coming from a proxy rather than the vendor, and `enabled_providers`/`disabled_providers`/`providers` change the set per install. A literal here would be a claim about one machine, and a wrong id fails at spawn inside the role with no pointer back. The clerk's pin comes from the person's own overlay, written by `agents configure --harness opencode` (the ADR \"Agent model lists are read from each harness's own catalog, declared in its manifest and cached for a day\").",
+    "effort": {
+      "spawn_param": "variant",
+      "spawn_param_evidence": "documented",
+      "spawn_param_reason": "opencode writes effort as a model VARIANT, not as a separate spawn argument: a model is `provider/model#variant`, and an agent definition takes a `variant` field described as its default model variant. The config schema also carries per-model `variants` under a provider. DOCUMENTED from https://opencode.ai/config.json and the agents reference, read 2026-12-10; nothing of ours has spawned an agent here yet.",
+      "levels": [],
+      "levels_reason": "EMPTY ON PURPOSE: opencode has no global effort enum. Measured 2026-12-10 from `opencode api model.list` — every one of the 23 entries carries its own `variants` array and the arrays differ: low/medium/high/xhigh/max for anthropic/claude-opus-5-5, none/high/max for anthropic/claude-haiku-4-5, low/medium/high for every t-gpt model. A floor copied from this machine would reject `none` on haiku and accept `xhigh` on t-gpt, both wrong, and the floor exists precisely to be right for a model that names no levels of its own. Here every model names its own, so the catalog below answers and the floor says \"ask the model\".",
+      "catalog": {
+        "list": "variants",
+        "id": "id",
+        "reason": "Each model entry in `opencode api model.list` carries `variants: [{ id, settings }]` — the levels that model takes. Measured 2026-12-10 on opencode v2.4.4. This is the first manifest whose OFFERED levels are per model rather than per harness, which is what the effort ADR's decisions 3 and 4 describe and no harness had exercised."
+      },
+      "unset": {
+        "value": "the agent's own variant",
+        "row": "use the agent's variant",
+        "model_default": true,
+        "reason": "With no variant written into the overlay, the agent runs at whatever its definition names, and with none there, at the model's own default. DOCUMENTED: the agents reference describes `variant` as the agent's default model variant, and a model string may carry #variant itself. Not measured — no agent of ours has spawned here.",
+        "model_default_reason": "True in the sense the key means: the fallback is a property of the model, not of the parent session's level."
+      }
+    },
+    "models": {
+      "spawn_takes": "id",
+      "spawn_takes_evidence": "measured",
+      "spawn_takes_reason": "A model is named `providerID/id`, and the id alone is not unique: measured 2026-12-10, `claude-opus-5-5` is served by both `anthropic` and `etna` on one install, and an id may itself contain a slash (`t-gpt/tgpt/gpt-oss-120b`). So the spawnable name is two of the catalog entry's fields joined, which is what fields.id and fields.join below express.",
+      "static": [],
+      "static_reason": "EMPTY ON PURPOSE, and the whole point of the models ADR: no model id is ever written into this repository for opencode. The ids are the installation's — a proxy renames them, enabled_providers hides them, and a local provider adds its own. A rename upstream therefore cannot make a shipped file wrong. The cost is recorded in that ADR's decision 2, as amended 2026-12-16: the rendered-tree leak check derives its model pattern from every manifest's static list, so opencode contributes nothing to it and needs a shape rule instead, landing with the story \"The opencode plugin's server part registers five hooks, the commands, the roles and the skills\".",
+      "fields": {
+        "list": "data",
+        "id": ["providerID", "id"],
+        "join": "/",
+        "label": "name",
+        "family": "family",
+        "keep_when": { "status": "active", "enabled": true }
+      },
+      "fields_reason": "Measured against a real answer on 2026-12-10, re-read 2026-12-13: the body is { location, data }, and each entry carries providerID, id, name, family, variants, status and enabled. `id` is a LIST of field paths joined by `join` — the first manifest to need it, because opencode's own printer writes providerID + \"/\" + id and neither field is spawnable alone. `keep_when` uses the two fields this reason names: on 2026-12-13 all 23 entries answered status `active` and enabled `true`, so the filter drops nothing today and starts dropping the moment the installation disables a provider or retires a model — which is the point, since an entry the installation has turned off would otherwise be offered and fail inside the role. A field an older answer lacks does not count against its entry (models.mjs matches).",
+      "catalogs": [],
+      "catalogs_reason": "Empty until the roles ship (the story \"The opencode plugin's server part registers five hooks, the commands, the roles and the skills\", PS-HARNESS): nothing reads this harness's overlay yet, so a model menu would offer names no agent of ours is spawned with. And the one catalog measured asks a lot for that: `opencode api model.list` answers with every provider's API key in plain text, in each entry's settings.apiKey, so reading it would hold every key on the machine in our process for a menu with no effect. Turned back on by that story, with the disclosure rows it needs (README's What it runs, the privacy page, tests/disclosure.test.mjs). The command, as measured — kind command, source opencode, argv opencode api model.list: The models the person actually has, with each model's own levels attached, as JSON. Measured 2026-12-10 on opencode v2.4.4: 23 entries, 60 057 bytes, far under the reader's 16 MiB bound. `opencode models` prints the same ids one per line but not as JSON, and the reader parses JSON. TWO THINGS TO KNOW: the answer needs the background server running, so a first run or a --standalone session may return nothing and the menu correctly shows an empty list with its reason; and every entry carries `settings.apiKey` as a plaintext bearer token — nothing of ours persists or prints it, because readLive caches only the fields extracted here and the parse-failure path carries no body text, but a future change that logged the raw body would leak every key on the machine."
+    }
+  }
+}

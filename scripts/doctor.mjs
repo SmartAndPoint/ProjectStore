@@ -1092,8 +1092,12 @@ export function checkOverlays(cfg, proj, { root = pluginRoot(), home = homedir()
   // spawn takes those levels only, and is the harness's to judge elsewhere:
   // a warn names it either way (the effort ADR, decision 7). Read against the
   // manifest's floor alone: doctor reads no model catalog.
+  // An empty floor is "no global list", not "no level is valid": a harness
+  // whose models each name their own levels (opencode's effort catalog)
+  // declares none, and doctor reads no catalog — so it has nothing to judge
+  // against and says nothing, rather than warning on every level set.
   const levels = effortSpec(harnessForOverlay(o.id))?.levels?.map((l) => l.id) || null;
-  if (levels) {
+  if (levels?.length) {
     const set = [
       ...(o.efforts.default ? [["agents.default.effort", o.efforts.default]] : []),
       ...Object.entries(o.efforts.per_agent).map(([n, v]) => [`agents.per_agent.${n}.effort`, v]),

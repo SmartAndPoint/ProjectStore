@@ -1583,6 +1583,12 @@ export function newerBlockWords(v, version) {
   return `marked v${v}, newer than this copy's v${version}`;
 }
 
+// A block of ours that is not the current source: why, in the words every
+// surface says it with. The marker decides when it can; otherwise the bytes do.
+export function staleBlockWords(v, version) {
+  return v !== version ? `v${v} → v${version}` : "content differs from the current source";
+}
+
 // Whether a marker ranks above the template's. A template with no marker
 // (or a marker that is not a number) is never outranked.
 export function isNewerBlock(v, version) {

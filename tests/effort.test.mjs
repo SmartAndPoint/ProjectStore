@@ -32,7 +32,7 @@ import { createMenu, renderMenu } from "../scripts/menu.mjs";
 import { checkOverlays, checkEnvEffort } from "../scripts/doctor.mjs";
 import { ALT_OFF, PLAIN } from "../scripts/term.mjs";
 import { run } from "../scripts/cli.mjs";
-import { renderCodexAdapter } from "../scripts/build-adapters.mjs";
+import { renderAdapter } from "../scripts/build-adapters.mjs";
 import { SHELLS, SHELLS_DIR } from "../packaging/shells.mjs";
 import { writeBinding } from "./fixtures/vault.mjs";
 
@@ -157,6 +157,39 @@ test("effort AC: each manifest declares its effort vocabulary, and the schema ch
     /cheap_evidence/,
   );
   assert.match(effortProblem(bad({ ...base, catalog: { list: "l", id: "effort", reason: "r" } })), /models block/);
+  // An empty floor is legal only beside a declared catalog: a harness where
+  // every model names its own levels and no id is in all of them (opencode,
+  // measured 2026-12-10) has nothing honest to put in a floor, and a floor
+  // copied from one install would reject a level some model takes. With
+  // neither a floor nor a catalog there is nothing to offer at all.
+  const { cheap: _c, cheap_reason: _cr, cheap_evidence: _ce, ...floorless } = base;
+  const catalogued = {
+    id: "z",
+    agent_translation: {
+      models: { spawn_takes: "id", spawn_takes_reason: "r", static: [], catalogs: [] },
+      effort: { ...floorless, levels: [], catalog: { list: "variants", id: "id", reason: "per model" } },
+    },
+  };
+  assert.equal(effortProblem(catalogued), null, "an empty floor beside a catalog is a decision, not a gap");
+  // And a `cheap` cannot survive an empty floor: there is no list to check it
+  // against, so the pin would be unverifiable. opencode omits `cheap` for
+  // exactly this reason (the models ADR, decision 4).
+  assert.match(
+    effortProblem({
+      id: "z",
+      agent_translation: {
+        ...catalogued.agent_translation,
+        effort: { ...catalogued.agent_translation.effort, cheap: "low", cheap_reason: "x", cheap_evidence: "chosen" },
+      },
+    }),
+    /cheap is low, not one of the levels/,
+    "a cheap level with an empty floor has nothing to verify it",
+  );
+  assert.match(
+    effortProblem(bad({ ...base, levels: [] })),
+    /no effort catalog is declared/,
+    "an empty floor with no catalog still fails, and says why",
+  );
   assert.equal(effortProblem({ id: "y", agent_translation: {} }), null, "a harness without the block passes none");
 });
 
@@ -237,6 +270,12 @@ test("effort AC: the notes — off Claude Code's levels (and refused at spawn), 
     "turbo is not one of Codex's effort levels (low, medium, high, xhigh, max, ultra); written as typed",
   );
   assert.equal(offLevelNote(CODEX, "ultra", "gpt-6-astra", k), null);
+  // An empty floor, with no catalog answer at hand, is no list to judge by:
+  // no note, rather than "not one of opencode's effort levels ()".
+  const OC = loadHarness("opencode");
+  assert.deepEqual(OC.agent_translation.effort.levels, []);
+  assert.equal(offLevelNote(OC, "high", "anthropic/some-model", null), null);
+  assert.equal(standingLevelNote(OC, "critic", "high", "anthropic/some-model", null), null);
   assert.equal(
     standingLevelNote(CODEX, "critic", "ultra", "gpt-5.6-luna", k),
     "critic runs at ultra, which gpt-5.6-luna does not list in Codex's list as of 2026-10-14",
@@ -599,6 +638,36 @@ test("effort AC: doctor reads the effort keys, warns on a level off the harness'
   }
 });
 
+// [generation#20]
+test("effort AC: an empty floor beside an effort catalog is no list to judge by — doctor warns on no level of such a harness's overlay", () => {
+  const oc = loadHarness("opencode");
+  assert.deepEqual(oc.agent_translation.effort.levels, [], "opencode declares no floor");
+  assert.ok(oc.agent_translation.effort.catalog, "only a catalog");
+  const p = project();
+  writeOverlayAt(
+    p.proj,
+    oc.runtime.overlay,
+    { default: null, per_agent: {} },
+    { default: "high", per_agent: { critic: "max" } },
+  );
+  // Doctor reads the overlay of the harness it runs under.
+  const had = Object.hasOwn(process.env, "PROJECTSTORE_HARNESS");
+  const prev = process.env.PROJECTSTORE_HARNESS;
+  process.env.PROJECTSTORE_HARNESS = oc.id;
+  try {
+    const f = checkOverlays(readConfigAt(p.proj), p.proj);
+    assert.equal(f.filter((x) => x.check === "overlay-forbidden-key").length, 0, "the overlay is read");
+    assert.deepEqual(
+      f.filter((x) => x.check === "overlay-unknown-effort").map((x) => x.message),
+      [],
+      "doctor reads no catalog, so it has nothing to hold the levels to",
+    );
+  } finally {
+    if (had) process.env.PROJECTSTORE_HARNESS = prev;
+    else delete process.env.PROJECTSTORE_HARNESS;
+  }
+});
+
 // ─── The texts that spawn an agent (decision 2) ────────────────────────
 
 test("effort AC: every text that spawns an agent passes the resolved effort; no bundled text says effort cannot be configured", () => {
@@ -613,7 +682,7 @@ test("effort AC: every text that spawns an agent passes the resolved effort; no 
   // must find the agents command on both harnesses.
   const description = (text) => /^description: (.*)$/m.exec(text)?.[1] || "";
   assert.match(description(read(join(ROOT, "commands", "agents.md"))), /effort/, "the agents command names effort");
-  const rendered = renderCodexAdapter();
+  const rendered = renderAdapter(loadHarness("codex"));
   assert.match(
     description(rendered.get("skills/projectstore-agents/SKILL.md")),
     /efforts/,

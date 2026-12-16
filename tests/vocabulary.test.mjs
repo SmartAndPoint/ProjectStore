@@ -674,6 +674,13 @@ test("contract 18: another harness's registration speaks that harness's forms, n
     assert.equal(f.about, SRC.id, `${m.id}: marked about ${SRC.id}`);
     assert.ok(f.message.startsWith(`${SRC.display_name}: `), f.message);
     assert.ok(f.message.includes(invocation(SRC, "doctor", { args: "--fix" })), "the step happens there, in its form");
+    // A harness that declares no command template has no form of its own to
+    // leak: `invocation` degrades to the bare verb, and the bare verb is a
+    // substring of every other harness's form — "doctor" inside
+    // "/projectstore:doctor". The assertion would fail on the very form it is
+    // checking is present. Keyed on the template, as the leak lint's own
+    // pattern builder is (tests/fixtures/vocabulary.mjs, invocationPatterns).
+    if (invocation(m, "\u0000") === "\u0000") continue;
     assert.ok(!f.message.includes(invocation(m, "doctor")), "never the listener's form for a step in another harness");
   }
 });

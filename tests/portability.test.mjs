@@ -54,6 +54,9 @@ import {
   toolPaths,
   lintPatterns,
   harnessForOverlay,
+  harnessHome,
+  exportableHomeEnv,
+  hostChildEnv,
   stopCarrier,
   stopCarrierProblem,
   STOP_CARRIERS,
@@ -63,10 +66,14 @@ import {
   commonBlockFiles,
   blockTargetProblem,
   pinPluginRoot,
+  statedNullProblem,
+  STATED_NULL_KEYS,
 } from "../scripts/harness.mjs";
 import { WRITE_TOOLS, isWriteTool, layoutPaths } from "../scripts/lib.mjs";
+import { payloadOrigin } from "../scripts/surfaces.mjs";
+import { portableRegistrationPaths } from "../scripts/portable-registration.mjs";
 import { modelsProblem } from "../scripts/models.mjs";
-import { checkCodexAdapter, renderCodexAdapter } from "../scripts/build-adapters.mjs";
+import { checkAdapters, renderAdapter, sourceVocabularyLeak } from "../scripts/build-adapters.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifests = () => [...loadHarnesses(MANIFEST_DIR).values()];
@@ -113,7 +120,7 @@ test("generation contract 1: every manifest parses strictly and declares what th
     assert.equal(typeof m.display_name, "string");
     assert.equal(typeof m.emit, "boolean");
     assert.equal(typeof m.source_layout, "boolean");
-    for (const k of ["plugin_root_env", "home_env", "home_default", "harness_dir", "overlay"]) {
+    for (const k of ["plugin_root_env", "home_default", "harness_dir", "overlay"]) {
       assert.equal(typeof m.runtime?.[k], "string", `${n}: runtime.${k}`);
     }
     // project_dir_env is `string | null`: a harness may export no project
@@ -159,8 +166,14 @@ test("generation contract 1: every manifest parses strictly and declares what th
       `${n}: tools.approval_tool must be a string or null`,
     );
     assert.ok(m.hooks && typeof m.hooks.events === "object", `${n}: hooks.events`);
-    assert.equal(typeof m.hooks.root_placeholder, "string", `${n}: hooks.root_placeholder`);
     assert.equal(typeof m.hooks.root_placeholder_literal, "boolean", `${n}: hooks.root_placeholder_literal`);
+    // runtime.home_env and hooks.root_placeholder follow project_dir_env's
+    // rule: string or null, the key always present, and a null carrying its
+    // reason. Which keys a given manifest fills is its own business and is not
+    // restated here — opencode fills home_env (XDG_CONFIG_HOME, with a
+    // home_suffix) and leaves hooks.config_file and hooks.root_placeholder
+    // null. STATED_NULL_KEYS is the one list; statedNullProblem reads it.
+    assert.equal(statedNullProblem(m), null, `${n}: ${statedNullProblem(m)}`);
     assert.ok("verified" in m, `${n}: verified (contract 16) — null or {session, date}`);
     if (m.verified !== null) {
       assert.equal(typeof m.verified.session, "string");
@@ -204,7 +217,14 @@ test("generation contract 1: every manifest parses strictly and declares what th
         ["exclusive", "shared", "host", "registration"].includes(s.kind),
         `${n}: surfaces.${kind}.kind (install spec contract 0, amended 2026-09-05)`,
       );
-      if (s.kind === "registration") {
+      // These describe HOW a registration is driven — a marketplace to stage,
+      // a host CLI, a payload to read back. A surface that is `supported:
+      // false` drives nothing: plan() and surfaceStates both skip it, so the
+      // fields would be dead data, and demanding them would force a manifest
+      // to invent a marketplace for a harness that has no such concept
+      // (opencode discovers a plugin directory with no registration at all).
+      // `why_unsupported` is what such a row owes, and that is asserted below.
+      if (s.kind === "registration" && s.supported !== false) {
         for (const f of ["marketplace_name", "plugin_name", "plugin_subdir", "manifest", "provenance_key", "condition"])
           assert.equal(typeof s[f], "string", `${n}: surfaces.${kind}.${f}`);
         assert.ok(Array.isArray(s.dir) && s.dir.length, `${n}: surfaces.${kind}.dir`);
@@ -265,8 +285,20 @@ test("generation contract 1: every manifest parses strictly and declares what th
           `${n}: reads_natively ${s.reads_natively} is not in this surface's own files`,
         );
       }
-      if (s.kind !== "host")
+      // A format keys the installer's HANDLERS table, and only a supported
+      // surface is ever handed to one; an unsupported row is reported and
+      // skipped. So the format is required exactly where it is used.
+      if (s.kind !== "host" && s.supported !== false)
         assert.equal(typeof s.format, "string", `${n}: surfaces.${kind}.format keys the installer's handler`);
+      // What an unsupported row owes instead: the reason it is off. This is
+      // the whole distinction the schema exists to keep — a surface someone
+      // decided against, versus one someone forgot — and it is what the
+      // installer prints for the row (install-harness.mjs, install-handlers.mjs).
+      if (s.supported === false)
+        assert.ok(
+          typeof s.why_unsupported === "string" && s.why_unsupported.length > 0,
+          `${n}: surfaces.${kind} is off and says no why_unsupported`,
+        );
     }
     assert.ok(Array.isArray(m.rewrites), `${n}: rewrites`);
   }
@@ -321,13 +353,12 @@ test("generation contract 2: exactly one manifest is the source layout, while th
   assert.deepEqual(m.rewrites, []);
   assert.equal(sourceHarness().id, m.id);
   const emitting = emittingHarnesses();
-  assert.equal(emitting.length, 1);
-  assert.equal(emitting[0].source_layout, false);
-  assert.equal(emitting[0].output_dir, `adapters/${emitting[0].id}`);
-  assert.ok(
-    readdirSync(join(ROOT, emitting[0].output_dir)).length > 0,
-    "the emitted tree is committed, not only declared",
-  );
+  assert.ok(emitting.length >= 1, "at least one manifest emits a committed adapter");
+  for (const t of emitting) {
+    assert.equal(t.source_layout, false, `${t.id}: an emitting manifest is not the source layout`);
+    assert.equal(t.output_dir, `adapters/${t.id}`);
+    assert.ok(readdirSync(join(ROOT, t.output_dir)).length > 0, `${t.id}: the emitted tree is committed, not declared`);
+  }
 });
 
 test("generation contract 16: the source harness is verified, so it is not experimental", () => {
@@ -339,6 +370,49 @@ test("generation contract 16: the source harness is verified, so it is not exper
     "PreCompact has no model-facing hookSpecificOutput channel — measured negatively",
   );
   assert.equal(m.output_channels.Stop.evidence, "measured");
+});
+
+// A key a harness cannot fill is null WITH its reason (contract 19, added
+// 2026-12-16). The pair is the whole point: every consumer reads these keys
+// null-safe, so a bare null fails nothing and explains nothing.
+// [generation#19]
+test("generation contract 19: a stated-null key carries its reason, and a bare null is refused", () => {
+  assert.ok(STATED_NULL_KEYS.length >= 2, "runtime.home_env and hooks.root_placeholder at least");
+  for (const m of manifests()) assert.equal(statedNullProblem(m), null, `${m.id}: ${statedNullProblem(m)}`);
+  // One shipped manifest still fills each key, so the string form stays checked.
+  for (const { block, key } of STATED_NULL_KEYS)
+    assert.ok(
+      manifests().some((m) => typeof m[block]?.[key] === "string"),
+      `a shipped manifest still declares ${block}.${key} as a string`,
+    );
+
+  const FILLED = { runtime: { home_env: "HOME_VAR" }, hooks: { config_file: "hooks/hooks.json", root_placeholder: "${ROOT}" } }; // prettier-ignore
+  // Merged per block, not spread over it: a fixture that names one key must
+  // leave the other keys of its block filled, or it tests the wrong refusal.
+  const planted = (block, over, drop = null) => {
+    const b = { ...FILLED[block], ...over };
+    if (drop) delete b[drop];
+    return { ...FILLED, [block]: b };
+  };
+  assert.equal(statedNullProblem(planted("runtime", {})), null, "every key filled is no problem");
+  assert.equal(
+    statedNullProblem(planted("runtime", { home_env: null, home_env_reason: "reads XDG instead" })),
+    null,
+    "a null with its reason is a decision on the record",
+  );
+  const refusals = [
+    ["runtime", { home_env: null }, /no home_env_reason/, null],
+    ["runtime", { home_env: null, home_env_reason: "" }, /no home_env_reason/, null],
+    ["runtime", {}, /runtime\.home_env is absent/, "home_env"],
+    ["runtime", { home_env: "" }, /empty string/, null],
+    ["runtime", { home_env: 7 }, /not a string or null/, null],
+    ["hooks", { root_placeholder: null }, /no root_placeholder_reason/, null],
+    ["hooks", { config_file: null }, /no config_file_reason/, null],
+    ["hooks", {}, /hooks\.root_placeholder is absent/, "root_placeholder"],
+  ];
+  for (const [block, over, why, drop] of refusals)
+    assert.match(statedNullProblem(planted(block, over, drop)) || "", why, `${block} ${JSON.stringify(over)} -${drop}`);
+  assert.match(statedNullProblem({ runtime: null }) || "", /runtime is not an object/);
 });
 
 // The Stop carrier is our choice from what a row honours (contract 17, as
@@ -400,55 +474,130 @@ test("generation contract 17 (amended 2026-10-28): PreCompact's carrier sits onl
   assert.equal(preCompactCarrierProblem(withRow({ ...measured, evidence: "documented", carrier: null })), null);
 });
 
-test("Codex adapter: every command, role and passive skill is rendered deterministically under the projectstore namespace", () => {
-  const rendered = renderCodexAdapter();
-  const skillPaths = [...rendered.keys()].filter((p) => p.endsWith("/SKILL.md"));
+test("every emitting adapter renders every command, role and passive skill deterministically under its own namespace", () => {
   const commandCount = readdirSync(join(ROOT, "commands")).filter((n) => n.endsWith(".md")).length;
   const roleCount = readdirSync(join(ROOT, "agents")).filter((n) => n.endsWith(".md")).length;
-  const passiveCount = readdirSync(join(ROOT, "skills"), { withFileTypes: true }).filter(
-    (e) => e.isDirectory() && e.name.startsWith("projectstore-"),
-  ).length;
-  assert.equal(skillPaths.length, commandCount + roleCount + passiveCount);
-  assert.ok(skillPaths.every((p) => /^skills\/projectstore-[^/]+\/SKILL\.md$/.test(p)));
-  for (const path of skillPaths) {
-    assert.doesNotMatch(
-      rendered.get(path),
-      /\$ARGUMENTS|\/projectstore:/,
-      `${path}: host-substituted source command vocabulary must not survive rendering`,
+  let total = 0;
+  for (const target of emittingHarnesses()) {
+    const rendered = renderAdapter(target);
+    total += rendered.size;
+    // The namespace is the target's own (rendered_name), not the literal: a
+    // harness that renames its skills renames the directories with them.
+    const namespace = target.surfaces.commands.rendered_name.split("<name>")[0];
+    const skillPaths = [...rendered.keys()].filter((p) => p.endsWith("/SKILL.md"));
+    const passiveCount = readdirSync(join(ROOT, "skills"), { withFileTypes: true }).filter(
+      (e) => e.isDirectory() && e.name.startsWith(namespace),
+    ).length;
+    assert.equal(skillPaths.length, commandCount + roleCount + passiveCount, `${target.id}: one skill per source file`);
+    assert.ok(
+      skillPaths.every((p) => new RegExp(`^skills/${namespace}[^/]+/SKILL\\.md$`).test(p)),
+      `${target.id}: every rendered skill sits under ${namespace}`,
     );
-    assert.match(
-      rendered.get(path),
-      /export `PROJECTSTORE_CORE_ROOT`.*own shell statement/s,
-      `${path}: runtime setup must forbid the shell-scoping trap seen in a fresh Codex session`,
-    );
+    for (const path of skillPaths) {
+      assert.doesNotMatch(
+        rendered.get(path),
+        /\$ARGUMENTS|\/projectstore:/,
+        `${target.id} ${path}: host-substituted source command vocabulary must not survive rendering`,
+      );
+      assert.match(
+        rendered.get(path),
+        /export `PROJECTSTORE_CORE_ROOT`.*own shell statement/s,
+        `${target.id} ${path}: runtime setup must forbid the shell-scoping trap seen in a fresh host session`,
+      );
+    }
+    for (const path of skillPaths.filter((p) =>
+      new RegExp(`${namespace}(?:critic|planner|reviewer|clerk|librarian|archaeologist)`).test(p),
+    )) {
+      assert.doesNotMatch(
+        rendered.get(path).split("---")[1],
+        /\b(?:Opus|Sonnet)\b|[a-z]+-effort/,
+        `${target.id} ${path}: source-harness model branding must not leak into discovery text`,
+      );
+    }
+    // A hooks tree exists exactly when the manifest names a hooks config file,
+    // and every command in it is rooted at that harness's own placeholder.
+    if (typeof target.hooks.config_file === "string") {
+      const hooks = JSON.parse(rendered.get("hooks/hooks.json"));
+      const prefix = `node "${target.hooks.root_placeholder}/node_modules/projectstore/`;
+      assert.ok(
+        hooks.hooks.SessionStart[0].hooks.every((h) => h.command.startsWith(prefix)),
+        `${target.id}: every SessionStart command is rooted at ${prefix}`,
+      );
+    } else {
+      assert.ok(
+        ![...rendered.keys()].some((p) => p.startsWith("hooks/")),
+        `${target.id}: no hooks file, no hooks tree`,
+      );
+    }
+    assert.deepEqual([...renderAdapter(target)], [...rendered], `${target.id}: the same source renders twice alike`);
   }
-  for (const path of skillPaths.filter((p) =>
-    /projectstore-(?:critic|planner|reviewer|clerk|librarian|archaeologist)/.test(p),
-  )) {
-    assert.doesNotMatch(
-      rendered.get(path).split("---")[1],
-      /\b(?:Opus|Sonnet)\b|[a-z]+-effort/,
-      `${path}: source-harness model branding must not leak into Codex discovery text`,
-    );
-  }
-  const hooks = JSON.parse(rendered.get("hooks/hooks.json"));
-  assert.ok(
-    hooks.hooks.SessionStart[0].hooks.every((h) =>
-      h.command.startsWith('node "${PLUGIN_ROOT}/node_modules/projectstore/'),
-    ),
-  );
-  assert.deepEqual(checkCodexAdapter(), { ok: true, count: rendered.size, missing: [], unexpected: [], drift: [] });
-  assert.deepEqual([...renderCodexAdapter()], [...rendered], "the same source renders byte-identically twice");
+  assert.deepEqual(checkAdapters(), { ok: true, count: total, missing: [], unexpected: [], drift: [] });
 });
 
-test("Codex command overrides are capability-aware, not token-rewritten Claude workflows", () => {
-  const rendered = renderCodexAdapter();
+// The leak check is derived from the manifests, not written out. Both halves
+// of it were wrong: the model pattern named opus, sonnet and fable and omitted
+// haiku, the fourth alias claude-code declares, and the overlay pattern was
+// `harness/codex-code.json` — the mangling for ONE target, where rewriteBody
+// produces `harness/<target>-code.json` for every target. Planted text, so a
+// renamed alias or a second target cannot quietly stop being checked.
+// [generation#21]
+test("generation contract 21: the adapter's leak check is derived from every manifest's own names", () => {
+  const src = sourceHarness();
+  const statics = [...manifests()].flatMap((m) => (m.agent_translation?.models?.static || []).map((s) => s.id));
+  assert.ok(statics.length >= 4, "the source harness declares its aliases");
+  for (const id of statics)
+    assert.match(
+      sourceVocabularyLeak(`the clerk runs on ${id} today`) || "",
+      /model, environment or UI semantics/,
+      `${id}: every declared model name is caught`,
+    );
+  for (const target of emittingHarnesses()) {
+    const mangled = `harness/${src.runtime.overlay.replaceAll(src.id.split("-")[0], target.id)}.json`;
+    assert.match(sourceVocabularyLeak(`see ${mangled}`) || "", /model, environment or UI semantics/, mangled);
+  }
+  for (const word of src.ui_vocabulary)
+    assert.match(sourceVocabularyLeak(`run ${word} now`) || "", /model, environment or UI semantics/, word);
+  assert.match(sourceVocabularyLeak(`cd ${src.runtime.harness_dir}/`) || "", /source-harness vocabulary/);
+  assert.match(sourceVocabularyLeak("$ARGUMENTS") || "", /source-harness vocabulary/);
+  // A longer word that merely contains an alias is not the alias.
+  for (const text of ["the opus-like one", "opuses", "a haikuish line", "nothing of ours"])
+    assert.equal(sourceVocabularyLeak(text), null, text);
+  // …but a versioned id the body rewrite re-prefixed still is: claude-opus-…
+  // leaves a rendered tree as <target>-opus-…, which no declared id matches whole.
+  for (const target of emittingHarnesses())
+    assert.match(
+      sourceVocabularyLeak(`spawn ${target.id}-opus-5-5 for it`) || "",
+      /model, environment or UI semantics/,
+      `${target.id}-opus-5-5`,
+    );
+});
+
+test("a manifest's command overrides are capability-aware, not token-rewritten Claude workflows", () => {
+  // The overridden text is the manifest's (command_overrides), so what is
+  // asserted here is that an overridden verb renders from it and not from the
+  // source body — the verbs below describe mechanisms the source assumes and
+  // the target does not have.
+  for (const target of emittingHarnesses()) {
+    const tree = renderAdapter(target);
+    const namespace = target.surfaces.commands.rendered_name.split("<name>")[0];
+    for (const [verb, override] of Object.entries(target.command_overrides || {})) {
+      if (verb.startsWith("_")) continue;
+      const text = tree.get(`skills/${namespace}${verb}/SKILL.md`);
+      assert.ok(text, `${target.id}: command_overrides names ${verb}, which renders no skill`);
+      assert.ok(
+        text.includes(override.body.split("\n")[0].trim()),
+        `${target.id} ${verb}: the rendered skill carries the manifest's body, not the source workflow`,
+      );
+    }
+  }
+  const codex = manifests().find((m) => m.id === "codex");
+  const rendered = renderAdapter(codex);
   const get = (name) => rendered.get(`skills/projectstore-${name}/SKILL.md`);
   const joined = [...rendered.values()].join("\n");
-  assert.doesNotMatch(
-    joined,
-    /CLAUDE_CODE_|\/reload-plugins\b|\/plugin(?:\s|\b)|harness\/codex-code\.json|\b(?:opus|sonnet|fable)\b/i,
-  );
+  // The predicate the renderer itself refuses on, not a second regex beside
+  // it: the hardcoded one here listed three of claude-code's four aliases and
+  // the overlay mangling for one target.
+  assert.equal(sourceVocabularyLeak(joined), null);
   // The effort ADR, decision 8: the Codex agents skill writes models and
   // efforts through configure --set, and its roles pass the effort Codex takes.
   assert.match(get("agents"), /configure --set agents\.default=<model> --set agents\.default\.effort=<level>/);
@@ -1273,6 +1422,207 @@ test("generation contract 1: a variable two harnesses set identifies neither (sh
     rmSync(dir, { recursive: true, force: true });
     resetManifests();
     resetDetection();
+  }
+});
+
+// The same demotion for an UNBRANDED home variable, which is the case a
+// harness that reads $XDG_CONFIG_HOME brings: the name is not another
+// harness's, it is nobody's, and most of the machine exports it. Without the
+// demotion every XDG-respecting shell scores a weak hit for that harness and
+// a project with no harness directory detects as it — the CODEX_HOME failure
+// recorded above, with a far commoner variable.
+// [generation#19]
+test("generation contract 19: an unbranded home variable in shared_env identifies nobody", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ps-manifests-"));
+  const src = JSON.parse(readFileSync(join(MANIFEST_DIR, "claude-code.json"), "utf8"));
+  writeFileSync(join(dir, "claude-code.json"), JSON.stringify(src), "utf8");
+  // Sorts after claude-code.json, so a tie would answer claude-code and this
+  // test could not tell a demotion from filename order. It names XDG_CONFIG_HOME
+  // as its home variable AND declares it shared — the shape opencode needs.
+  const plugged = {
+    id: "plugged",
+    display_name: "Plugged",
+    emit: false,
+    source_layout: false,
+    runtime: {
+      detect_env: [],
+      project_dir_env: null,
+      plugin_root_env: "PLUGGED_PLUGIN_ROOT",
+      home_env: "XDG_CONFIG_HOME",
+      home_suffix: "plugged",
+      home_default: ".config/plugged",
+      harness_dir: ".plugged",
+      overlay: "plugged",
+      shared_env: ["XDG_CONFIG_HOME"],
+    },
+  };
+  writeFileSync(join(dir, "plugged.json"), JSON.stringify(plugged), "utf8");
+  const cwd = process.cwd();
+  const empty = mkdtempSync(join(tmpdir(), "ps-cwd-"));
+  try {
+    process.chdir(empty);
+    resetManifests();
+    resetDetection();
+    // XDG_CONFIG_HOME alone is no evidence for anyone, so detection falls to
+    // the source harness rather than answering "plugged".
+    assert.equal(
+      detectHarnessId({ XDG_CONFIG_HOME: "/home/u/.config" }, dir),
+      "claude-code",
+      "an unbranded home variable declared shared scores for nobody",
+    );
+    // The harness's own branded variable still identifies it strongly.
+    resetDetection();
+    assert.equal(
+      detectHarnessId({ XDG_CONFIG_HOME: "/home/u/.config", PLUGGED_PLUGIN_ROOT: "/p" }, dir),
+      "plugged",
+      "its own plugin-root variable is unaffected by the demotion",
+    );
+    // And the demotion cannot be undone by ALSO listing the name in
+    // detect_env — the loophole that would make the rule a suggestion.
+    writeFileSync(
+      join(dir, "plugged.json"),
+      JSON.stringify({ ...plugged, runtime: { ...plugged.runtime, detect_env: ["XDG_CONFIG_HOME"] } }),
+      "utf8",
+    );
+    resetManifests();
+    resetDetection();
+    assert.equal(
+      detectHarnessId({ XDG_CONFIG_HOME: "/home/u/.config" }, dir),
+      "claude-code",
+      "a shared name in detect_env is still nobody's evidence",
+    );
+  } finally {
+    process.chdir(cwd);
+    rmSync(empty, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+    resetManifests();
+    resetDetection();
+  }
+});
+
+// Blocker 12: the two home keys could say "a variable" or "a fixed path under
+// $HOME", and a harness whose variable names a BASE directory it keeps its own
+// folder under could state neither. Measured 2026-12-10 on opencode v2.4.4:
+// `XDG_CONFIG_HOME=/tmp/x opencode debug paths` answers config /tmp/x/opencode.
+test("harness resolvers: home_suffix joins a base-directory variable, and absent it nothing changes", () => {
+  const withSuffix = {
+    runtime: { home_env: "XDG_CONFIG_HOME", home_suffix: "opencode", home_default: ".config/opencode" },
+  };
+  assert.equal(
+    harnessHome(withSuffix, { env: { XDG_CONFIG_HOME: "/x/cfg" }, home: "/home/u" }),
+    join("/x/cfg", "opencode"),
+    "the variable names the base, the suffix names our folder under it",
+  );
+  assert.equal(
+    harnessHome(withSuffix, { env: {}, home: "/home/u" }),
+    join("/home/u", ".config/opencode"),
+    "unset, the default under $HOME stands and the suffix is already in it",
+  );
+  // Every shipped manifest, by its own declaration — not a list of ids. A
+  // manifest with no suffix must still read its variable as the home itself;
+  // one WITH a suffix must put our folder under it. (An earlier form of this
+  // loop asserted no shipped manifest declares a suffix at all, which was a
+  // claim about today's two rather than a rule, and would have refused the
+  // third the moment it shipped.)
+  for (const m of manifests()) {
+    if (!m.runtime.home_env) continue;
+    const got = harnessHome(m, { env: { [m.runtime.home_env]: "/named" }, home: "/home/u" });
+    assert.equal(
+      got,
+      m.runtime.home_suffix ? join("/named", m.runtime.home_suffix) : "/named",
+      `${m.id}: its variable names ${m.runtime.home_suffix ? "the base its home sits under" : "the home itself"}`,
+    );
+  }
+  // A suffix and a default that disagree resolve to two different homes
+  // depending on whether the variable happens to be set — silently. The
+  // default must end with the suffix, so both paths name the same folder.
+  for (const m of manifests()) {
+    if (!m.runtime.home_suffix) continue;
+    assert.ok(
+      String(m.runtime.home_default).endsWith(m.runtime.home_suffix),
+      `${m.id}: home_default ${m.runtime.home_default} must end with home_suffix ${m.runtime.home_suffix}, ` +
+        "or set and unset resolve to different homes",
+    );
+  }
+});
+
+// A base-directory variable is not ours to export. keepEnv writes a harness's
+// home variable so a child host CLI uses the same home; for a base variable
+// that would both double-suffix the child's own answer and relocate the config
+// of every other program the child spawns.
+// [generation#19]
+// Every reader of a harness's home goes through harnessHome and every child's
+// environment through exportableHomeEnv, measured on the shipped opencode
+// manifest — the one with a base-directory variable. Before PR #201's fix
+// three of these readers resolved the home a second way, and no shipped
+// manifest exercised them, so nothing failed.
+test("harness resolvers: every reader of a harness home takes the base-directory suffix — agentHome, a portable registration's paths, the copy-under-another-home test and a host CLI's environment", () => {
+  const oc = manifests().find((m) => m.id === "opencode");
+  const codex = manifests().find((m) => m.id === "codex");
+  assert.equal(oc.runtime.home_suffix, "opencode", "the shipped manifest this test leans on");
+  assert.equal(agentHome({ PROJECTSTORE_HARNESS: oc.id, XDG_CONFIG_HOME: "/x" }, "/h"), "/x/opencode");
+  assert.equal(agentHome({ PROJECTSTORE_HARNESS: oc.id }, "/h"), "/h/.config/opencode");
+  const paths = portableRegistrationPaths(codex.surfaces.plugin, {
+    home: "/h",
+    projectDir: "/p",
+    harness: oc,
+    env: { XDG_CONFIG_HOME: "/x" },
+  });
+  assert.equal(paths.home, "/x/opencode", "a registration's paths sit under the harness's own folder");
+  // The host CLI's environment: a base variable is inherited unchanged.
+  assert.equal(hostChildEnv(oc, { XDG_CONFIG_HOME: "/x" }, "/x/opencode").XDG_CONFIG_HOME, "/x");
+  assert.equal(hostChildEnv(codex, {}, "/c")[codex.runtime.home_env], "/c");
+  // A checkout elsewhere under $XDG_CONFIG_HOME is not under opencode's home, so
+  // its origin is still "local"; one under opencode's home is another harness's copy.
+  const xdg = mkdtempSync(join(tmpdir(), "ps-xdg-"));
+  const elsewhere = join(xdg, "other", "projectstore");
+  const underOc = join(xdg, "opencode", "projectstore");
+  for (const d of [elsewhere, underOc]) mkdirSync(d, { recursive: true });
+  const had = Object.hasOwn(process.env, "XDG_CONFIG_HOME");
+  const prev = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = xdg;
+  try {
+    const home = mkdtempSync(join(tmpdir(), "ps-xdg-home-"));
+    assert.equal(payloadOrigin(elsewhere, { home }), "local", "not under another harness's home");
+    assert.equal(payloadOrigin(underOc, { home }), null);
+  } finally {
+    if (had) process.env.XDG_CONFIG_HOME = prev;
+    else delete process.env.XDG_CONFIG_HOME;
+  }
+  // And the variable identifies no harness on the shipped manifests, read from
+  // an empty directory so the cwd's own harness folder cannot answer instead.
+  const cwd = process.cwd();
+  process.chdir(mkdtempSync(join(tmpdir(), "ps-cwd-")));
+  try {
+    resetDetection();
+    assert.notEqual(detectHarnessId({ XDG_CONFIG_HOME: "/x" }), oc.id);
+  } finally {
+    process.chdir(cwd);
+    resetDetection();
+  }
+});
+
+test("harness resolvers: a base-directory home variable is never ours to hand a child", () => {
+  assert.equal(
+    exportableHomeEnv({
+      runtime: { home_env: "XDG_CONFIG_HOME", home_suffix: "opencode", home_default: ".config/opencode" },
+    }),
+    null,
+    "a base variable is inherited unchanged, not rewritten to our home under it",
+  );
+  assert.equal(exportableHomeEnv({ runtime: { home_env: "CODEX_HOME", home_default: ".codex" } }), "CODEX_HOME");
+  assert.equal(exportableHomeEnv({ runtime: { home_default: ".x" } }), null, "no variable, nothing to hand over");
+  // Every shipped manifest, by its own declaration: a variable that names the
+  // home outright is handed to a child host CLI, one that names a base is not.
+  // (An earlier form asserted the first case for every manifest, which was a
+  // claim about the two that existed then.)
+  for (const m of manifests()) {
+    if (!m.runtime.home_env) continue;
+    assert.equal(
+      exportableHomeEnv(m),
+      m.runtime.home_suffix ? null : m.runtime.home_env,
+      `${m.id}: a ${m.runtime.home_suffix ? "base" : "home"} variable is ${m.runtime.home_suffix ? "inherited" : "handed to a child"}`,
+    );
   }
 });
 
@@ -2160,6 +2510,11 @@ test("contract 18, layer 2: where bind cannot inherit, the bind the offer names 
     const flags = form.match(/--[a-z][a-z-]*/g) || [];
     assert.deepEqual(flags, ["--layout", "--language"], form);
     const t = m.surfaces?.commands || {};
+    // A harness with no bind command of its own has no form to check: its
+    // commands surface is off, so nothing is rendered and the source's own
+    // command is not the one this harness would name. Skipped rather than
+    // asserted against someone else's file (opencode, until its commands ship).
+    if (t.supported === false && !t.rendered_as) continue;
     const rel =
       t.rendered_as === "skill" && t.rendered_name
         ? join(m.output_dir, "skills", t.rendered_name.split("<name>").join("bind"), "SKILL.md")

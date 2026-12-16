@@ -197,13 +197,25 @@ function ranked(env, dir) {
     // exports CODEX_HOME globally — the exact person this feature is for — had
     // Claude Code Bash-tool invocations detected as Codex — the wrong write-tool
     // vocabulary for the whole session.
+    // `shared` demotes a weak name too, not only a claimed one. An unbranded
+    // home variable is nobody's evidence: opencode reads $XDG_CONFIG_HOME,
+    // which is set for most of the machine, so counting it would score a weak
+    // hit for opencode in every shell that exports it — the CODEX_HOME failure
+    // above, with a far commoner variable. Declaring it in `shared_env` is how
+    // a manifest says "this name identifies nobody", generalising contract 1's
+    // "a variable two harnesses both set identifies neither".
     const claimed = [m.runtime?.plugin_root_env, m.runtime?.project_dir_env].filter(Boolean);
     const strong = claimed.filter((k) => !shared.has(k));
     const weak = [
       ...(m.runtime?.detect_env || []).filter((k) => !strong.includes(k)),
       ...claimed.filter((k) => shared.has(k)),
       m.runtime?.home_env,
-    ].filter(Boolean);
+      // A claimed name that is shared stays WEAK (the demotion above): its
+      // owner still recognises it, it just stops deciding. Any other shared
+      // name scores for nobody — including one a manifest also lists in
+      // detect_env, which is how an unbranded variable would otherwise sneak
+      // back in. Applied last so the demotion's re-add is not undone.
+    ].filter((k) => k && (claimed.includes(k) || !shared.has(k)));
     const strongHits = strong.filter((k) => env[k]).length;
     const weakHits = [...new Set(weak)].filter((k) => env[k]).length;
     if (strongHits === 0 && weakHits === 0) continue;
@@ -318,7 +330,15 @@ export function hostPresence(manifest, { env = process.env, home = homedir() } =
 export function harnessHome(manifest, { env = process.env, home = homedir() } = {}) {
   const r = manifest?.runtime || {};
   const fromEnv = r.home_env && env ? env[r.home_env] : null;
-  return fromEnv || (home && r.home_default ? join(home, r.home_default) : null);
+  // `home_suffix` is for a harness whose variable names a BASE directory it
+  // keeps its own folder under, rather than the folder itself: opencode reads
+  // $XDG_CONFIG_HOME/opencode, measured on 2026-12-10 with
+  // `XDG_CONFIG_HOME=/tmp/x opencode debug paths` answering /tmp/x/opencode.
+  // Without it the two keys can only say "a variable" or "a fixed path under
+  // $HOME", and such a harness has to pick one and be wrong. Absent — both
+  // shipped manifests — the variable names the home outright, as before.
+  if (fromEnv) return r.home_suffix ? join(fromEnv, r.home_suffix) : fromEnv;
+  return home && r.home_default ? join(home, r.home_default) : null;
 }
 
 // The registry block of a manifest's host plugin registration, where it names
@@ -354,6 +374,13 @@ export function commonBlockFiles(manifests) {
   const lists = manifests.map((m) => agentsBlockRow(m)?.[1].files || []);
   if (!lists.length) return [];
   return lists[0].filter((f) => lists.every((l) => l.includes(f)));
+}
+
+// Every file any of these manifests names for the block, once each. The upper
+// bound of where a block of ours can be: LOOKING for it is this list's
+// question, where WRITING it is commonBlockFiles'.
+export function blockFileUnion(manifests) {
+  return [...new Set(manifests.flatMap((m) => agentsBlockRow(m)?.[1].files || []))];
 }
 
 // A manifest's agents-block row as [key, surface], or null: found by its
@@ -470,6 +497,58 @@ export function stopCarrierProblem(manifest) {
     return "output_channels.Stop.carrier is additionalContext, but its fields do not honour it";
   if (row.carrier === "block" && row.decision !== "block")
     return 'output_channels.Stop.carrier is block, but its decision is not "block"';
+  return null;
+}
+
+// ─── Keys a harness may be unable to fill (generation spec, contract 19,
+// added 2026-12-16) ─────────────────────────────────────────────────────
+//
+// `runtime.project_dir_env` has always been string-or-null with its reason
+// beside it: Codex exports no project directory, and a declared null says so
+// where an absent key would only look forgotten. Two more keys need the same
+// shape. `hooks.root_placeholder` and `hooks.config_file` are opencode's
+// case: it substitutes nothing into a hook command because it declares no
+// hooks at all: its lifecycle is reached through a plugin (the story "The
+// opencode plugin's server part registers five hooks, the commands, the
+// roles and the skills", PS-HARNESS).
+//
+// `runtime.home_env` was added here on the same reasoning — opencode's config
+// directory is $XDG_CONFIG_HOME/opencode, which looked like "no branded home
+// variable at all". That reading was wrong and is corrected by `home_suffix`
+// (harnessHome): opencode DOES name a variable, one that names the base its
+// home sits under rather than the home itself, so it declares the variable and
+// the suffix. The key keeps its string-or-null shape — a harness may still
+// name no home variable, and the schema should not force one — but no shipped
+// manifest exercises the null today.
+//
+// The pair is what matters: every consumer of these keys is already null-safe
+// (harnessHome, portableRegistrationPaths, the generator's hooks step), so a
+// null alone fails nothing and tells nobody why. The reason is the only thing
+// that distinguishes a decision from an omission, and this is where it is
+// required.
+export const STATED_NULL_KEYS = Object.freeze([
+  Object.freeze({ block: "runtime", key: "home_env" }),
+  Object.freeze({ block: "hooks", key: "config_file" }),
+  Object.freeze({ block: "hooks", key: "root_placeholder" }),
+]);
+
+// What is wrong with a manifest's stated-null keys, or null. Each must be
+// present and a string or null, and a null must carry a non-empty
+// `<key>_reason`. Shared by the manifest schema check and its fixtures, as
+// stopCarrierProblem is.
+export function statedNullProblem(manifest) {
+  for (const { block, key } of STATED_NULL_KEYS) {
+    const b = manifest?.[block];
+    if (!b || typeof b !== "object") return `${block} is not an object, so ${block}.${key} cannot be read`;
+    if (!(key in b)) return `${block}.${key} is absent (null, with a reason, when the harness has none)`;
+    const v = b[key];
+    if (v !== null && typeof v !== "string") return `${block}.${key} is ${JSON.stringify(v)}, not a string or null`;
+    if (v === "") return `${block}.${key} is the empty string; a harness with none declares null`;
+    if (v !== null) continue;
+    const reason = b[`${key}_reason`];
+    if (typeof reason !== "string" || !reason)
+      return `${block}.${key} is null with no ${key}_reason; a null with no reason reads as a forgotten key`;
+  }
   return null;
 }
 
@@ -710,14 +789,38 @@ function containsThisCore(root) {
   return core !== r && core.startsWith(r.endsWith(sep) ? r : r + sep);
 }
 
+// The home variable a child process may be GIVEN, or null. A variable that
+// names the harness's home outright is ours to set, so a child host CLI uses
+// the same home. One that names a BASE directory the home sits under
+// (home_suffix) is not: it belongs to every program the child goes on to
+// spawn, and writing our resolved home back into it would both double-suffix
+// the child's own answer ($BASE/opencode → $BASE/opencode/opencode) and
+// silently relocate the config of everything else the child runs. Such a
+// variable is inherited unchanged, which is already the right answer.
+export function exportableHomeEnv(manifest) {
+  const r = manifest?.runtime || {};
+  return r.home_env && !r.home_suffix ? r.home_env : null;
+}
+
+// The environment a host CLI runs in: ours, with the harness home pinned where
+// the manifest's variable names the home outright. A base-directory variable
+// is inherited unchanged (exportableHomeEnv).
+export function hostChildEnv(manifest, env, home) {
+  const key = exportableHomeEnv(manifest);
+  return key ? { ...env, [key]: home } : { ...env };
+}
+
 // The harness's own config directory (~/.claude, ~/.codex, …). Almost always
 // the default under $HOME, but the harness's home variable relocates it — and
 // a consumer that hardcodes the default silently resolves nothing for those
 // users instead of failing loudly.
 export function agentHome(env = process.env, home = homedir()) {
-  const r = activeHarness(env)?.runtime || {};
-  if (r.home_env && env[r.home_env]) return env[r.home_env];
-  return join(home, r.home_default || ".claude");
+  const h = activeHarness(env);
+  const r = h?.runtime || {};
+  // Through harnessHome, not inlined: this read used to resolve the home a
+  // second way and so ignored `home_suffix`, answering the XDG root instead
+  // of our folder under it for a base-directory harness.
+  return harnessHome(h, { env, home }) || join(home, r.home_default || ".claude");
 }
 
 // ─── The project-level layout (the layout ADR, 2026-09-06) ─────────────

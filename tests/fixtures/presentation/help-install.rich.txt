@@ -14,7 +14,7 @@
                    notes
   --json           the envelope
 
-[90mHarnesses[39m   claude-code, codex
+[90mHarnesses[39m   claude-code, codex, opencode
 
 [1mExamples[22m
 

@@ -380,6 +380,40 @@ test("models: catalog text is cleaned of control characters and escapes when it 
   assert.deepEqual(rows[0], { id: "gpt-x", label: "AB", description: "one two red", family: "", hidden: false });
 });
 
+// opencode's spawnable name is two of the entry's fields: its own printer
+// writes `providerID` + "/" + `id`, and the id alone is not unique — measured
+// 2026-12-10 on opencode v2.4.4, where `claude-opus-5-5` is served by two
+// providers on one install. Shaped exactly like a real `opencode api
+// model.list` row, including the `variants` the effort catalog reads.
+// [generation#20]
+test("models: an id of several field paths is joined, and a missing part drops the entry", () => {
+  const fields = { list: "data", id: ["providerID", "id"], join: "/", label: "name", family: "family" };
+  const rows = entriesOf(
+    {
+      data: [
+        { providerID: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5", family: "claude-opus" },
+        { providerID: "etna", id: "claude-opus-5-5", name: "Claude Opus 5.5", family: "claude-opus" },
+        { providerID: "t-gpt", id: "tgpt/gpt-oss-120b", name: "GPT OSS", family: "" },
+        { id: "no-provider", name: "dropped: one part is missing" },
+        { providerID: "anthropic", name: "dropped: the other part is missing" },
+      ],
+    },
+    fields,
+  );
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    ["anthropic/claude-opus-5-5", "etna/claude-opus-5-5", "t-gpt/tgpt/gpt-oss-120b"],
+    "the same model under two providers stays two distinct spawnable names, and an id may itself contain the join",
+  );
+  assert.equal(rows[0].label, "Claude Opus 5.5", "the other fields read as they always did");
+  // A single string path is untouched — this is what both shipped manifests
+  // use, and the join must not reach it.
+  assert.deepEqual(
+    entriesOf({ models: [{ slug: "gpt-x", display_name: "X" }] }, { ...modelSpec(CODEX).fields }).map((r) => r.id),
+    ["gpt-x"],
+  );
+});
+
 test("models: the manifest check refuses a malformed block, and passes both shipped manifests", () => {
   for (const m of loadHarnesses().values()) assert.equal(modelsProblem(m), null, m.id);
   assert.equal(modelsProblem(ALIASED), null, "the stub alias harness");
@@ -392,6 +426,12 @@ test("models: the manifest check refuses a malformed block, and passes both ship
     [{ ...good, catalogs: [{ ...good.catalogs[0], path: "../x.json" }] }, /not under the harness home/],
     [{ ...good, catalogs: [{ ...good.catalogs[1], argv: [] }] }, /has no argv/],
     [{ ...modelSpec(CC), static: [] }, /lists no alias/],
+    // An id list whose parts are not field paths: the join would build a name
+    // no spawn accepts, and it would be offered before anyone found out.
+    [{ ...good, catalogs: [{ ...good.catalogs[1], fields: { list: "d", id: [] } }] }, /id list holds a part/],
+    [{ ...good, catalogs: [{ ...good.catalogs[1], fields: { list: "d", id: ["a", ""] } }] }, /id list holds a part/],
+    [{ ...good, catalogs: [{ ...good.catalogs[1], fields: { list: "d", id: ["a", 7] } }] }, /id list holds a part/],
+    [{ ...good, catalogs: [{ ...good.catalogs[1], fields: { list: "d", id: ["a", "b"], join: 7 } }] }, /join is not/],
   ];
   for (const [models, re] of bad) assert.match(String(modelsProblem(withModels(models))), re);
   assert.equal(modelsProblem({ id: "x", agent_translation: {} }), null, "no block is fine");

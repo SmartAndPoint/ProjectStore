@@ -20,6 +20,14 @@
 //   node tests/fixtures/block-plans.mjs --write
 // Regenerating it is a decision, not a refresh: it re-baselines what "a
 // single-harness plan is unchanged" compares against.
+//
+// A harness added after that branch point has no row there to compare with,
+// and inventing one would be fiction. Its rows are taken when the manifest
+// lands — the existing rows untouched, byte for byte — so the snapshot is the
+// branch point for the harnesses that existed at it and the arrival point for
+// each later one. `opencode`'s 36 rows were added that way. What the file
+// pins is the same either way: from each harness's first row onward, a change
+// to the installer that moves its block plan is a visible diff here.
 
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";

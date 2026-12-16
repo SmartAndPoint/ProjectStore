@@ -23,7 +23,7 @@
 
 import { existsSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
-import { loadHarnesses, packageCommand, agentsBlockRow } from "./harness.mjs";
+import { loadHarnesses, packageCommand, agentsBlockRow, blockFileUnion } from "./harness.mjs";
 import { FOREIGN_TEXT } from "./provenance.mjs";
 import { analyseBlock, analyseJsonEntry, analyseStampedFile, readText } from "./surfaces.mjs";
 import { bindPlanSteps } from "./binding.mjs";
@@ -36,6 +36,7 @@ import {
   importsLine,
   layoutPaths,
   newerBlockWords,
+  staleBlockWords,
 } from "./lib.mjs";
 
 export function rel(projectDir, p) {
@@ -122,27 +123,54 @@ export function planAgentsBlock(ctx, key, s) {
     // (both measured 2026-09-09). Either way, disowning one harness silently
     // disabled the other.
     //
-    // The test is static manifest data, not detection: is the file the block
-    // lives in one that ANOTHER manifest also names? No project state is read,
-    // so there is no circularity — and the single-harness case is untouched,
-    // because a file only one manifest names is that harness's to clear.
-    // Over-conservative on purpose: a block left behind is a marked,
-    // self-describing region a user can delete, where a deleted file another
-    // harness reads is silent breakage. `--surface agents_block` still removes
-    // it, which is the confirmation the gate asks for everywhere else.
-    //
     // "Another" means a manifest OUTSIDE this run (rule 4): a run that names
     // every harness reading the file is the last one, and removes the block
     // once. Excluding only the planning harness kept the block for a harness
     // that was in the same run.
+    //
+    // The test is static manifest data, not detection, and an attempt to make
+    // it read the project was measured and withdrawn on 2026-12-11. Gating on
+    // "the project uses that harness" (detectHarnesses) reintroduced the
+    // 2026-09-09 defect this rule exists for: `install --harness codex` and
+    // `install --harness opencode` write nothing project-local but the block
+    // itself — no harness directory of ours, and no state directory, which is
+    // setup's (install-harness.mjs, ensureState) — so for exactly the
+    // harnesses whose only surface IS the block, "installed here" is
+    // unobservable, and a later `uninstall --harness claude-code` deleted
+    // AGENTS.md outright. Over-conservative on purpose: a block left behind
+    // is a marked, self-describing region a user can delete, where a deleted
+    // file another harness reads is silent breakage. `--surface agents_block`
+    // still removes it, which is the confirmation the gate asks for
+    // everywhere else.
+    //
+    // That is a NARROWED run's answer — `--harness <id>`, which disowns one
+    // harness and leaves the project to the rest. A bare uninstall is the
+    // other verb: "take projectstore out of this project", and the block is
+    // the project's, so it goes. It is also the only run that CAN take it,
+    // since a harness whose one surface is the block leaves nothing for
+    // detection to select it by, so no narrowed run ever names every reader
+    // and no manifest list ever shrinks. Recording the readers in the block
+    // itself was built and measured (2026-12-14) and dropped on what it cost:
+    // a record names who INSTALLED, never who reads, so a single-harness
+    // install over a block written before it — which every project upgrading
+    // has — narrowed the readership to one harness and let the next narrowed
+    // uninstall delete a block another harness was reading. That is the
+    // 2026-09-09 defect, bought back for per-harness convergence a bare run
+    // already gives. The union of the manifests stays the upper bound.
     const inRun = new Set(run.map((m) => m?.id));
     const outside = [...loadHarnesses().values()].filter((m) => !inRun.has(m.id));
-    const alsoRead = (file) => outside.some((m) => (agentsBlockRow(m)?.[1].files || []).includes(file));
+    const readersOf = (file) => outside.filter((m) => (agentsBlockRow(m)?.[1].files || []).includes(file));
+    const alsoRead = (file) => readersOf(file).length > 0;
+    // `--surface agents_block` is the confirmation without a terminal, and a
+    // terminal is asked (contract 9 as amended 2026-10-04); a bare run is the
+    // whole project's. Either way the block goes and the shared-file test
+    // below is never reached. A run narrowed by `--surface` is not bare,
+    // though it names no harness: `--surface agents` reaches this key only by
+    // prefix (surfaceExcluded), and asked for the agents, not for the block.
+    const bare = ctx.named === false && !(ctx.surfaces || []).length;
+    const whole = (ctx.surfaces || []).includes(key) || bare;
     for (const e of withBlock) {
-      // Naming the surface removes it regardless: `--surface agents_block`
-      // is the confirmation without a terminal, and a terminal is asked
-      // (contract 9 as amended 2026-10-04).
-      if (!(ctx.surfaces || []).includes(key) && alsoRead(e.file)) {
+      if (!whole && alsoRead(e.file)) {
         items.push({
           surface: key,
           kind: "shared",
@@ -150,7 +178,13 @@ export function planAgentsBlock(ctx, key, s) {
           entry: `projectstore:agents v${e.block.v}`,
           state: "ours-current",
           action: "skip",
-          reason: `${e.file} is read by another harness too — a per-harness uninstall leaves the project's block alone. Remove it with --surface ${key}`,
+          // The readers are named: with three manifests naming AGENTS.md, a
+          // run that names both of the person's harnesses still keeps the
+          // block for one they may never have used, and "another harness"
+          // alone left them guessing which.
+          reason: `${e.file} is read by another harness too (${readersOf(e.file)
+            .map((m) => m.display_name)
+            .join(", ")}) — a per-harness uninstall leaves the project's block alone. Remove it with --surface ${key}`,
         });
         continue;
       }
@@ -199,7 +233,7 @@ export function planAgentsBlock(ctx, key, s) {
       items.filter((i) => i.action === "skip" && i.surface === key).map((i) => rel(projectDir, i.path)),
     );
     const outsideNatives = new Set(outside.map((m) => agentsBlockRow(m)?.[1].reads_natively).filter(Boolean));
-    const union = [...new Set([...loadHarnesses().values()].flatMap((m) => m.surfaces?.agents_block?.files || []))];
+    const union = blockFileUnion([...loadHarnesses().values()]);
     for (const file of union) {
       if (blockGone.has(file)) continue;
       const e = readText(join(projectDir, file));
@@ -341,10 +375,11 @@ export function planAgentsBlock(ctx, key, s) {
       entry,
       state: "ours-stale",
       action: "replace-entry",
-      reason:
-        current.block.v !== a.version
-          ? `v${current.block.v} → v${a.version}`
-          : "content differs from the current source",
+      // Not `a.reason`: analyseBlock returns at its duplicates test before it
+      // reaches the version/content one, so a stale block that is ALSO
+      // duplicated carries the duplicate's sentence — which says nothing about
+      // why this entry is being replaced. The words have one home instead.
+      reason: staleBlockWords(current.block.v, a.version),
       before: current.text,
       after: replaceAgentsBlock(current.text, a.desired),
     });

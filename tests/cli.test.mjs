@@ -2462,8 +2462,8 @@ test("cli: commands/scaffold.md and the rendered $projectstore-scaffold skill ru
     /^---\n[\s\S]*?\nargument-hint: ""\n[\s\S]*?---\n/,
     "no layout argument",
   );
-  const { checkCodexAdapter } = await import("../scripts/build-adapters.mjs");
-  assert.equal(checkCodexAdapter().ok, true, "the Codex render is current");
+  const { checkAdapters } = await import("../scripts/build-adapters.mjs");
+  assert.equal(checkAdapters().ok, true, "every emitting harness's render is current");
 });
 
 // Contract 19 from the bin: the install family and agents configure refuse a

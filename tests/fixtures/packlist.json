@@ -51,6 +51,7 @@
   "docs/web-page.md",
   "harnesses/claude-code.json",
   "harnesses/codex.json",
+  "harnesses/opencode.json",
   "hooks/band-state.d.ts",
   "hooks/band.tsx",
   "hooks/hooks.json",
