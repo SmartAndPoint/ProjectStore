@@ -96,19 +96,21 @@ const STAGE_OF = {
 };
 const STAGE_ORDER = ["authoring", "critique", "planning", "code-review", "curation", "upkeep", "other"];
 
-// USD per MTok [input, output, cache read?], API list prices as of 2026-11-10
+// USD per MTok [input, output, cache read?], API list prices as of 2026-12-22
 // (platform.claude.com pricing docs). The third value is the cache-read rate
-// where it is not 0.1× input (Fable 5.1 and 5.2: 0.025×; Opus 5.5 and
-// Sonnet 5.5: 0.05×); writes stay 1.25× / 2× input. The `--json` output
+// where it is not 0.1× input (Fable 5.1 and 5.2: 0.025×; Opus and
+// Sonnet 5.5 and 5.6: 0.05×); writes stay 1.25× / 2× input. The `--json` output
 // carries these arrays as they are, with two or three values.
 export const PRICING = {
   "claude-fable-5-2": [8, 40, 0.2],
   "claude-fable-5-1": [10, 50, 0.25],
   "claude-fable-5": [10, 50],
+  "claude-opus-5-6": [4, 20, 0.2],
   "claude-opus-5-5": [4, 20, 0.2],
   "claude-opus-5": [5, 25],
   "claude-opus-4-8": [5, 25],
   "claude-opus-4-7": [5, 25],
+  "claude-sonnet-5-6": [2, 10, 0.1],
   "claude-sonnet-5-5": [2, 10, 0.1],
   "claude-sonnet-5": [2, 10],
   "claude-sonnet-4-6": [3, 15],
@@ -123,8 +125,8 @@ export const PRICING = {
 // an old record written as "haiku" prices at today's Haiku, not the one that ran.
 const MODEL_ALIASES = {
   fable: "claude-fable-5-2",
-  opus: "claude-opus-5-5",
-  sonnet: "claude-sonnet-5-5",
+  opus: "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
   haiku: "claude-haiku-5-5",
 };
 
