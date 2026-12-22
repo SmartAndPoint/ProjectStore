@@ -399,9 +399,9 @@
     "definition_file": ".codex/agents/<name>.toml",
     "definition_file_evidence": "documented",
     "definition_file_reason": "Codex agent definitions are TOML under .codex/agents/ (project) or ~/.codex/agents/ (personal) and accept `model`, `model_reasoning_effort`, `sandbox_mode` and `mcp_servers`. Documented at learn.chatgpt.com/docs/agent-configuration/subagents, read 2026-09-08; NOT measured, and not reachable from a plugin. Not used: the spawn carries model and effort, so no definition is rendered (the ADR \"Agent effort is passed at spawn beside the model, from the overlay, in each harness's own levels\", alternative A).",
-    "cheap_model": "gpt-5.6-luna",
+    "cheap_model": "gpt-6-luna",
     "cheap_model_evidence": "chosen",
-    "cheap_model_reason": "CHOSEN, not measured: the verified plugin session exercised the rendered skill surface, not this optional model pin. It reaches a user's overlay — `agents configure --harness codex` writes it as the clerk's pin — so if the id is wrong the failure is at spawn time, on the harness, not here. The transcriber's model. gpt-5.6-luna at $0.20/$1.20 per Mtok is the cost tier gpt-5.6-sol ($4/$20) is twenty times above, and the clerk composes nothing: it copies an approved file and runs a pinned ceremony (ADR-008). Chosen 2026-09-08 from the published model list, by the same reasoning that pins the clerk to the cheap tier on Claude Code.",
+    "cheap_model_reason": "CHOSEN, not measured: the verified plugin session exercised the rendered skill surface, not this optional model pin. It reaches a user's overlay — `agents configure --harness codex` writes it as the clerk's pin — so if the id is wrong the failure is at spawn time, on the harness, not here. The transcriber's model. gpt-6-luna at $0.10/$0.50 per Mtok is the cost tier gpt-6.2-sol ($2/$10) is twenty times above and gpt-6.3-astra ($8/$40) eighty, and the clerk composes nothing: it copies an approved file and runs a pinned ceremony (ADR-008). Chosen 2026-12-22 from the published model and price lists, by the same reasoning that pins the clerk to the cheap tier on Claude Code. It replaces gpt-5.6-luna, chosen 2026-09-08, which Codex's catalog now calls legacy and upgrades to gpt-6-luna. The catalog gives gpt-6-luna a minimal client of 0.155.0 (gpt-5.6-luna: 0.144.0).",
     "effort": {
       "spawn_param": "reasoning_effort",
       "spawn_param_evidence": "measured",
@@ -448,7 +448,7 @@
       },
       "cheap": "low",
       "cheap_evidence": "chosen",
-      "cheap_reason": "The clerk's level under a default effort (the ADR \"Agent effort is passed at spawn beside the model, from the overlay, in each harness's own levels\", decision 6): it copies an approved file and runs a pinned ceremony. Chosen by the maintainer on 2026-09-08 with its model: gpt-5.6-luna at the lowest level."
+      "cheap_reason": "The clerk's level under a default effort (the ADR \"Agent effort is passed at spawn beside the model, from the overlay, in each harness's own levels\", decision 6): it copies an approved file and runs a pinned ceremony. Chosen by the maintainer on 2026-09-08, with gpt-5.6-luna; gpt-6-luna lists the same lowest level."
     },
     "models": {
       "spawn_takes": "id",

@@ -398,7 +398,7 @@ test("effort AC: the Codex pins — sol/xhigh by default, astra/xhigh for the cr
   assert.deepEqual(a.default, { model: "gpt-5.6-sol", effort: "xhigh" });
   assert.deepEqual(a.per_agent.critic, { model: "gpt-6-astra", effort: "xhigh" });
   assert.deepEqual(a.per_agent.librarian, { effort: "medium" });
-  assert.deepEqual(a.per_agent.clerk, { model: "gpt-5.6-luna", effort: "low" });
+  assert.deepEqual(a.per_agent.clerk, { model: "gpt-6-luna", effort: "low" });
   // A clerk effort named by the run wins over the pin.
   const q = project([CODEX]);
   await configure(q, { set: ["agents.default.effort=high", "agents.clerk.effort=medium"], harness: ["codex"] }, env);
