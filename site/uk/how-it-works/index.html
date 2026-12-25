@@ -137,7 +137,7 @@
     <article class="agent"><span class="role">archaeologist</span><span class="rw" data-i18n="agents.span.8">лише читання · пропонує</span><p data-i18n="agents.td.13">Один раз, після прив’язки наявної кодової бази</p><p class="c-hi" data-i18n="agents.td.14">Знаходить рішення, які ніхто не записав, — у коді, конфігураційних файлах та історії git. Пропонує для них ADR із доказами.</p><span class="rw" data-i18n="agents.td.15">opus · max</span></article>
     <article class="agent"><span class="role acc">clerk</span><span class="rw" data-i18n="agents.span.9">пише · після вашого «Так»</span><p data-i18n="agents.td.16">Лише під час виконання команди ProjectStore, лише після вашого «Так»</p><p class="c-hi" data-i18n="agents.td.17">Зберігає саме те, що ви схвалили, і нічого більше. Потім перебудовує дошку і запускає перевірки. Нічого не пише від себе і нічого не питає.</p><span class="rw" data-i18n="agents.td.18">sonnet · max</span></article>
   </div>
-  <p class="note"><span data-i18n="agents.p.10">Типові моделі — для Claude Code. У Codex кожна роль — це однойменний skill, що просить Codex запустити цю роль, наприклад <code>$projectstore-critic</code> для critic; він використовує модель сесії, якщо ви не задали іншу.</span></p>
+  <p class="note"><span data-i18n="agents.p.10">Типові моделі — для Claude Code. У Codex кожна роль — це однойменний skill, що просить Codex запустити цю роль, наприклад <code>$projectstore-critic</code> для critic; critic має власну модель, а решта ролей використовують модель сесії, якщо ви не задали іншу.</span></p>
 </section>
 
 <section class="sec" id="mechanisms" aria-labelledby="how-mech-title">
@@ -186,7 +186,7 @@
   <div class="section-label" data-i18n="how.fine.label">Дрібний шрифт</div>
   <h2 id="how-fine-title" class="visually-hidden" data-i18n="how.fine.h2">Дрібний шрифт</h2>
   <ul class="fine">
-    <li data-i18n="how.fine.1">Цикл коштує токенів: чернетки, critic і reviewer працюють на моделі, за яку ви вже платите. Вимірювання — у README.</li>
+    <li data-i18n="how.fine.1">Цикл коштує токенів: чернетки, critic і reviewer працюють у межах підписки, за яку ви вже платите. Вимірювання — у README.</li>
     <li data-i18n="how.fine.2">Critic і reviewer — окремі агенти з чистим контекстом у Claude Code. У Codex ролі — це skills.</li>
     <li data-i18n="how.fine.3">ProjectStore — спільний контекст проєкту й спосіб роботи. Це не оркестратор агентів: запускати агентів — справа вашого середовища (harness).</li>
   </ul>

@@ -137,7 +137,7 @@
     <article class="agent"><span class="role">archaeologist</span><span class="rw" data-i18n="agents.span.8">somente leitura · sugere</span><p data-i18n="agents.td.13">Uma vez, depois de vincular uma base de código existente</p><p class="c-hi" data-i18n="agents.td.14">Encontra decisões que ninguém registrou, no código, nos arquivos de configuração e no histórico do git. Sugere ADRs para elas, com evidência.</p><span class="rw" data-i18n="agents.td.15">opus · max</span></article>
     <article class="agent"><span class="role acc">clerk</span><span class="rw" data-i18n="agents.span.9">grava · depois do seu Sim</span><p data-i18n="agents.td.16">Só dentro do fluxo de um comando, só depois do seu Sim</p><p class="c-hi" data-i18n="agents.td.17">Salva exatamente o que você aprovou, nada mais. Depois reconstrói o quadro e roda as verificações. Não escreve nada por conta própria e não pergunta nada.</p><span class="rw" data-i18n="agents.td.18">sonnet · max</span></article>
   </div>
-  <p class="note"><span data-i18n="agents.p.10">Os modelos padrão são os do Claude Code. No Codex, cada papel é uma skill de mesmo nome que pede ao Codex para iniciar o papel, como <code>$projectstore-critic</code> para o critic; ele usa o modelo da sessão, a menos que você defina outro.</span></p>
+  <p class="note"><span data-i18n="agents.p.10">Os modelos padrão são os do Claude Code. No Codex, cada papel é uma skill de mesmo nome que pede ao Codex para iniciar o papel, como <code>$projectstore-critic</code> para o critic; o critic tem um modelo próprio, e os outros papéis usam o da sessão, a menos que você defina outro.</span></p>
 </section>
 
 <section class="sec" id="mechanisms" aria-labelledby="how-mech-title">
@@ -186,7 +186,7 @@
   <div class="section-label" data-i18n="how.fine.label">Letras miúdas</div>
   <h2 id="how-fine-title" class="visually-hidden" data-i18n="how.fine.h2">Letras miúdas</h2>
   <ul class="fine">
-    <li data-i18n="how.fine.1">Rodar o ciclo gasta tokens: os rascunhos, o critic e o reviewer rodam no modelo que você já paga. O README mede isso.</li>
+    <li data-i18n="how.fine.1">Rodar o ciclo gasta tokens: os rascunhos, o critic e o reviewer rodam no plano que você já paga. O README mede isso.</li>
     <li data-i18n="how.fine.2">No Claude Code, o critic e o reviewer são agentes separados, de contexto limpo. No Codex, os papéis são skills.</li>
     <li data-i18n="how.fine.3">O ProjectStore é contexto compartilhado do projeto e uma forma de trabalhar. Não é um orquestrador de agentes: iniciar agentes é tarefa do seu harness.</li>
   </ul>

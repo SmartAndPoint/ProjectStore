@@ -137,7 +137,7 @@
     <article class="agent"><span class="role">archaeologist</span><span class="rw" data-i18n="agents.span.8">только чтение · предлагает</span><p data-i18n="agents.td.13">Один раз, после привязки существующей кодовой базы</p><p class="c-hi" data-i18n="agents.td.14">Находит решения, которые никто не записал: в коде, конфигах и истории git. Предлагает оформить их в ADR, с доказательствами.</p><span class="rw" data-i18n="agents.td.15">opus · max</span></article>
     <article class="agent"><span class="role acc">clerk</span><span class="rw" data-i18n="agents.span.9">пишет · после вашего «да»</span><p data-i18n="agents.td.16">Только в рамках команды, только после вашего «да»</p><p class="c-hi" data-i18n="agents.td.17">Сохраняет ровно то, что вы одобрили, и ничего больше. Затем пересобирает доску и запускает проверки. Ничего не пишет от себя и ничего не спрашивает.</p><span class="rw" data-i18n="agents.td.18">sonnet · max</span></article>
   </div>
-  <p class="note"><span data-i18n="agents.p.10">Модели по умолчанию — для Claude Code. В Codex каждая роль — это одноимённый скилл, который просит Codex её запустить, например <code>$projectstore-critic</code> для критика; роль использует модель сессии, если вы не задали другую.</span></p>
+  <p class="note"><span data-i18n="agents.p.10">Модели по умолчанию — для Claude Code. В Codex каждая роль — это одноимённый скилл, который просит Codex её запустить, например <code>$projectstore-critic</code> для критика; у критика своя модель, а остальные роли используют модель сессии, если вы не задали другую.</span></p>
 </section>
 
 <section class="sec" id="mechanisms" aria-labelledby="how-mech-title">
@@ -186,7 +186,7 @@
   <div class="section-label" data-i18n="how.fine.label">Оговорки</div>
   <h2 id="how-fine-title" class="visually-hidden" data-i18n="how.fine.h2">Оговорки</h2>
   <ul class="fine">
-    <li data-i18n="how.fine.1">Цикл стоит токенов: черновики, критик и ревьюер работают на модели, за которую вы и так платите. Замеры — в README.</li>
+    <li data-i18n="how.fine.1">Цикл стоит токенов: черновики, критик и ревьюер работают в рамках подписки, за которую вы и так платите. Замеры — в README.</li>
     <li data-i18n="how.fine.2">Критик и ревьюер в Claude Code — отдельные агенты с чистым контекстом. В Codex эти роли — скиллы.</li>
     <li data-i18n="how.fine.3">ProjectStore — это общий контекст проекта и способ работы. Это не оркестратор агентов: запуск агентов — задача вашего harness.</li>
   </ul>

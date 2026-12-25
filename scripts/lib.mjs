@@ -38,6 +38,7 @@ import {
   adoptHookInput,
   resetHookInput,
   overlayId,
+  harnessForOverlay,
   hostSettingsPath,
   layoutPaths,
   cachePaths,
@@ -61,6 +62,7 @@ import {
 } from "./harness.mjs";
 import { escapeRe, INLINE_CODE_SPAN_RE } from "./grammar.mjs";
 import { isKeptShape } from "./attachment.mjs";
+import { rolePin, resolveRole } from "./model-spec.mjs";
 
 // ─── Paths ─────────────────────────────────────────────────────────────
 
@@ -277,25 +279,28 @@ export function readOverlayAt(projectDir, id = overlayId()) {
   return out;
 }
 
-// ADR-008's two terms, from the active harness's overlay: per-agent, else the
-// default, else null — null means "pass nothing, the agent's frontmatter decides".
-export function resolveAgentModel(projectDir, name, { harness = overlayId() } = {}) {
+// What a role's spawn is given, from the active harness's overlay and manifest
+// (the layout spec, contract 3): its own value, else the manifest's pin for the
+// role, else the overlay's default (ADR-008), else null, which means "pass
+// nothing, the agent's frontmatter decides". `known` is models.mjs's
+// knownModels answer, from a caller that reads the harness's own list: a pin
+// that list lacks is dropped. It is a parameter because this module is every
+// hook's, and models.mjs starts a subprocess.
+function resolveIn(projectDir, name, { harness, known }) {
   const o = readOverlayAt(projectDir, harness);
-  const per = o.agents.per_agent[name];
-  if (per) return { name, model: per, source: "per_agent", overlay: o.path, harness };
-  if (o.agents.default) return { name, model: o.agents.default, source: "default", overlay: o.path, harness };
-  return { name, model: null, source: null, overlay: o.path, harness };
+  return { o, r: resolveRole(o, name, rolePin(harnessForOverlay(harness), name, known)) };
+}
+export function resolveAgentModel(projectDir, name, { harness = overlayId(), known = null } = {}) {
+  const { o, r } = resolveIn(projectDir, name, { harness, known });
+  return { name, model: r.model, source: r.source, overlay: o.path, harness };
 }
 
-// The same two terms for effort, on their own (the effort ADR, decision 1): an
+// The same terms for effort, on their own (the effort ADR, decision 1): an
 // agent's own model does not stop it taking the default's effort. Null passes
 // nothing: the frontmatter's effort, or the harness's own default, runs.
-export function resolveAgentEffort(projectDir, name, { harness = overlayId() } = {}) {
-  const o = readOverlayAt(projectDir, harness);
-  const per = o.efforts.per_agent[name];
-  if (per) return { name, effort: per, source: "per_agent", overlay: o.path, harness };
-  if (o.efforts.default) return { name, effort: o.efforts.default, source: "default", overlay: o.path, harness };
-  return { name, effort: null, source: null, overlay: o.path, harness };
+export function resolveAgentEffort(projectDir, name, { harness = overlayId(), known = null } = {}) {
+  const { o, r } = resolveIn(projectDir, name, { harness, known });
+  return { name, effort: r.effort, source: r.effort_source, overlay: o.path, harness };
 }
 
 // The one writer of an overlay: rewrites its agents block, keeps any other key

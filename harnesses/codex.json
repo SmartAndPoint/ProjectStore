@@ -396,6 +396,15 @@
     "orchestration_reason": "The block a rendered role skill carries above its role contract, naming how this harness spawns a bounded child and how it passes the model and effort the core resolved. `{role}` is the role's name and `{effort_param}` is agent_translation.effort.spawn_param; a manifest that declares no spawn_param cannot render a role that passes one. The spawn sentences name the fields and the value verbatim: \"if the result names a model, pass that model\" let a parent read \"that model\" as its own, and pass it in 2 of 3 runs (the story \"Codex role skills pass the model the core names, verbatim\", PS-HARNESS). No example slug: the failure is a substituted model name, and an example is one more name to copy.",
     "carries_model": false,
     "carries_model_reason": "The surface projectstore ships — a plugin's agents/ entry — carries no model on Codex: surfaces.agents is supported:false because no route from a plugin's agents/ directory to collaborationspawn_agent has been found (measured). Codex DOES have a definition file that carries model and effort, recorded below, but it is project- or user-scoped and not plugin-shippable, so contract 12 holds as written: what we ship cannot carry a model. Was true here until 2026-09-08, which contradicted both contract 12 and this file's own agents row. What the plugin's role skills pass instead is a value at spawn: `spawn_agent` takes `model` and `reasoning_effort` (measured 2026-10-14, effort block below).",
+    "role_pins": {
+      "critic": {
+        "model": "gpt-6.3-astra",
+        "model_evidence": "chosen",
+        "effort": "xhigh",
+        "effort_evidence": "chosen",
+        "reason": "Codex's surface carries no model of a role's own (carries_model above), so without a pin the critic runs on whatever model the session is on. The critic must stay on the frontier tier. The maintainer chose GPT-6.3 Astra for it on 2026-12-25: $8/$40 per Mtok, four times gpt-6.2-sol ($2/$10). The effort comes with the model because a child given a model and no effort runs at that model's own default (effort.unset below), and Codex's catalog gives gpt-6.3-astra a default of low; xhigh is the level the maintainer runs the critic at. CHOSEN, not measured: no spawn of gpt-6.3-astra has been run from here. The catalog gives it a minimal client of 0.177.0, so the pin is dropped where Codex's own list is known and does not hold the model."
+      }
+    },
     "definition_file": ".codex/agents/<name>.toml",
     "definition_file_evidence": "documented",
     "definition_file_reason": "Codex agent definitions are TOML under .codex/agents/ (project) or ~/.codex/agents/ (personal) and accept `model`, `model_reasoning_effort`, `sandbox_mode` and `mcp_servers`. Documented at learn.chatgpt.com/docs/agent-configuration/subagents, read 2026-09-08; NOT measured, and not reachable from a plugin. Not used: the spawn carries model and effort, so no definition is rendered (the ADR \"Agent effort is passed at spawn beside the model, from the overlay, in each harness's own levels\", alternative A).",

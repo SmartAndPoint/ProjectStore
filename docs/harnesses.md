@@ -155,6 +155,17 @@ What is known, and how:
   configured model and effort through the core and ask Codex to spawn the role
   with them. With no effort configured, a role spawned on a configured model
   runs at that model's own default level.
+- **The critic has a model of its own: `gpt-6.3-astra` at `xhigh`.** A Codex role
+  file carries no model, so the manifest pins one for the critic
+  (`agent_translation.role_pins`). The project's default model does not move it;
+  `--set agents.critic=<model>` does. Codex's catalog gives that model to clients
+  from 0.177.0. Where Codex's own list is on the machine and does not hold it,
+  the critic follows the default, or the session's model, as the other roles do,
+  and `agents model critic` says that the pin is not in the list. The
+  `projectstore-critic` skill passes the pin. The agents block in `AGENTS.md`
+  still states the rule without it: a session that follows the block's file
+  read instead of the skill passes the default, or nothing.
+  The pin is chosen, not measured: no spawn of it has been run here.
 - **Multi-file edits reach the activity log and entry rule when their paths
   are absolute.** Codex's `apply_patch` carries paths inside
   `tool_input.command`; the shared extractor reads every `Add`, `Update`,

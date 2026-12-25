@@ -69,9 +69,14 @@ test("overlay contract 3: ADR-008's two terms, from the overlay — per-agent, e
     }
   }
   assert.equal(
-    resolveAgentModel(proj, "critic", { harness: "codex" }).model,
+    resolveAgentModel(proj, "planner", { harness: "codex" }).model,
     null,
     "another harness's overlay is absent → frontmatter",
+  );
+  assert.equal(
+    resolveAgentModel(proj, "critic", { harness: "codex" }).source,
+    "role_pin",
+    "a role the harness's manifest pins runs on its pin with no overlay at all",
   );
   assert.ok(!("agents" in readConfigAt(proj)), "the binding never carries agents");
 });
@@ -374,6 +379,8 @@ test("overlay: doctor names the harness whose overlay is missing, but only next 
     assert.equal(f[0].level, "info");
     assert.match(f[0].message, new RegExp(`agents configure --harness ${m.id}`));
     assert.match(f[0].message, /frontmatter models/);
+    for (const [role, pin] of Object.entries(m.agent_translation?.role_pins || {}))
+      assert.ok(f[0].message.includes(`${role} on ${pin.model}`), "a pinned role is named with its model");
     assert.equal(f[0].file, join(".projectstore", "harness", `${m.runtime.overlay}.json`));
   }
   assert.deepEqual(check(SRC.runtime.overlay), [], "the configured one is not named");

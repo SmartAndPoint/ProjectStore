@@ -46,6 +46,8 @@ import {
   effortLevels,
   offLevelNote,
   standingLevelNote,
+  rolePin,
+  resolveRole,
   LEVEL,
 } from "./models.mjs";
 import { runMenu } from "./configure-menu.mjs";
@@ -150,7 +152,9 @@ export function settingsOf(f) {
     // nothing configures reads as the harness says: the frontmatter's, or the
     // model's own default level, named when its catalog entry is known.
     const es = effortSpec(h);
-    const known = es?.unset?.model_default ? knownModels(h, { env: f.env, home: f.home }) : null;
+    // The list also says whether a model the manifest pins for a role is there.
+    const known =
+      es?.unset?.model_default || h.agent_translation?.role_pins ? knownModels(h, { env: f.env, home: f.home }) : null;
     // frontmatter: the agent's own; model_default: the passed model's own
     // default, named; harness: the harness's own precedence (no model passed,
     // or none whose default is known).
@@ -180,7 +184,7 @@ export function settingsOf(f) {
       ...new Set([...(f.roster || []), ...Object.keys(o.agents.per_agent), ...Object.keys(o.efforts.per_agent)]),
     ];
     for (const n of names) {
-      const r = resolveAgentModel(f.project, n, { harness: h.id });
+      const r = resolveAgentModel(f.project, n, { harness: h.id, known });
       out.push({
         ...base,
         key: `agents.${n}`,
@@ -188,7 +192,7 @@ export function settingsOf(f) {
         source: o.unparseable ? "unparseable" : r.source || "frontmatter",
         rail: "model",
       });
-      const e = resolveAgentEffort(f.project, n, { harness: h.id });
+      const e = resolveAgentEffort(f.project, n, { harness: h.id, known });
       effortRow(`agents.${n}.effort`, e.effort, e.source, r.model);
     }
   }
@@ -605,8 +609,11 @@ export function planChanges(f, changes, { env = process.env, home = homedir(), r
     const efforts = list.filter((c) => c.field === "effort");
     const def = models.find((c) => c.name === "default");
     const defEffort = efforts.find((c) => c.name === "default");
+    const manifest = loadHarness(h);
+    const known = knownModels(manifest, { env, home });
     const change = planAgentsChange({
       before,
+      known,
       harness: h,
       layout: f.cfg.layout,
       roster: f.roster,
@@ -618,12 +625,10 @@ export function planChanges(f, changes, { env = process.env, home = homedir(), r
     if (change.usage) return { usage: change.usage };
     if (change.same) continue;
     const file = where(f, before.path);
-    const manifest = loadHarness(h);
     const display = manifest.display_name || h;
     // A model no list of the harness holds is written, with a note (contract
     // 8 as amended 2026-10-13): the model may be newer than the list.
     // Only a model the run names gets the note: the clerk's pin does not.
-    const known = knownModels(manifest, { env, home });
     const named = new Map(models.map((c) => [c.name, c.value]));
     const offList = (name, model) => (model && named.get(name) === model ? offListNote(manifest, model, known) : null);
     const notes = (...xs) => xs.filter(Boolean).join("; ") || null;
@@ -637,8 +642,9 @@ export function planChanges(f, changes, { env = process.env, home = homedir(), r
     const roster = [
       ...new Set([...(f.roster || []), ...Object.keys(change.next.per_agent), ...Object.keys(ne.per_agent)]),
     ];
-    const runModel = (n) => (n === "default" ? change.next.default : change.next.per_agent[n] || change.next.default);
-    const runEffort = (n) => (n === "default" ? ne.default : ne.per_agent[n] || ne.default) || null;
+    const runs = (n) => resolveRole({ agents: change.next, efforts: ne }, n, rolePin(manifest, n, known));
+    const runModel = (n) => (n === "default" ? change.next.default : runs(n).model);
+    const runEffort = (n) => (n === "default" ? ne.default : runs(n).effort) || null;
     const levelNote = (n, level) =>
       level && namedEffort.get(n) === level ? offLevelNote(manifest, level, runModel(n) || null, known) : null;
     const inheritors = (level) =>
@@ -654,7 +660,7 @@ export function planChanges(f, changes, { env = process.env, home = homedir(), r
     // Agents a model change moves, and the level each keeps, when that level
     // was not named by this run (a named one is checked on its own row).
     const moved = (n) => {
-      const who = n === "default" ? ["default", ...roster.filter((r) => !change.next.per_agent[r])] : [n];
+      const who = n === "default" ? ["default", ...roster.filter((r) => runs(r).source === "default")] : [n];
       return (
         who
           .filter((a) => !namedEffort.has(a) && !(a !== "default" && !ne.per_agent[a] && namedEffort.has("default")))
@@ -663,6 +669,15 @@ export function planChanges(f, changes, { env = process.env, home = homedir(), r
           .join("; ") || null
       );
     };
+    // The roles on their pin, said beneath the row that would seem to move them.
+    const held = (on) =>
+      Object.entries(change.heldPins)
+        .filter(([, p]) => p.on[on])
+        .map(([n, p]) =>
+          on === "effort"
+            ? `${n} stays at ${p.effort}, its pin; set agents.${n}.effort to move it`
+            : `${n} stays on ${p.model}, its pin; set agents.${n} to move it`,
+        );
     if (before.agents.default !== change.next.default) {
       const listNote = notes(offList("default", change.next.default), moved("default"));
       items.push({
@@ -673,7 +688,7 @@ export function planChanges(f, changes, { env = process.env, home = homedir(), r
         before: shown(before.agents.default),
         after: shown(change.next.default),
         team: true,
-        note: listNote,
+        note: notes(...held("model"), listNote),
         listNote,
       });
     }
@@ -693,6 +708,9 @@ export function planChanges(f, changes, { env = process.env, home = homedir(), r
         team: true,
         note: notes(
           change.pinnedClerk && n === "clerk" ? "pinned: the clerk stays cheap under a strong default" : null,
+          !b && change.heldPins[n]
+            ? `back to its pin: ${change.heldPins[n].model}${change.heldPins[n].effort ? ` at ${change.heldPins[n].effort}` : ""}`
+            : null,
           listNote,
         ),
         listNote,
@@ -720,7 +738,7 @@ export function planChanges(f, changes, { env = process.env, home = homedir(), r
         before: shown(beforeEfforts.default),
         after: shown(ne.default),
         team: true,
-        note: listNote,
+        note: notes(...held("effort"), listNote),
         listNote,
       });
     }
@@ -896,6 +914,7 @@ const SOURCE_TEXT = Object.freeze({
   frontmatter: "its frontmatter",
   model_default: "its model's own default",
   harness: "the harness decides",
+  role_pin: "pinned for this role",
   binding: "binding",
   vault_config: "vault config",
   unparseable: "not valid JSON: fix the file to change it",
