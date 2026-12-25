@@ -137,7 +137,7 @@
     <article class="agent"><span class="role">archaeologist</span><span class="rw" data-i18n="agents.span.8">lecture seule · suggère</span><p data-i18n="agents.td.13">Une fois, après la liaison d'une base de code existante</p><p class="c-hi" data-i18n="agents.td.14">Retrouve les décisions que personne n'a écrites, dans le code, les fichiers de configuration et l'historique git. Propose des ADR pour les consigner, preuves à l'appui.</p><span class="rw" data-i18n="agents.td.15">opus · max</span></article>
     <article class="agent"><span class="role acc">clerk</span><span class="rw" data-i18n="agents.span.9">écrit · après votre Oui</span><p data-i18n="agents.td.16">Uniquement dans le flux d'une commande, uniquement après votre Oui</p><p class="c-hi" data-i18n="agents.td.17">Enregistre exactement ce que vous avez validé, rien de plus. Puis reconstruit le tableau et lance les vérifications. N'écrit rien de son propre chef et ne demande rien.</p><span class="rw" data-i18n="agents.td.18">sonnet · max</span></article>
   </div>
-  <p class="note"><span data-i18n="agents.p.10">Les modèles par défaut sont ceux de Claude Code. Dans Codex, chaque rôle est un skill du même nom qui demande à Codex de lancer le rôle, par exemple <code>$projectstore-critic</code> pour le critic ; il utilise le modèle de la session, sauf si vous en définissez un.</span></p>
+  <p class="note"><span data-i18n="agents.p.10">Les modèles par défaut sont ceux de Claude Code. Dans Codex, chaque rôle est un skill du même nom qui demande à Codex de lancer le rôle, par exemple <code>$projectstore-critic</code> pour le critic ; le critic a son propre modèle, et les autres rôles utilisent celui de la session, sauf si vous en définissez un.</span></p>
 </section>
 
 <section class="sec" id="mechanisms" aria-labelledby="how-mech-title">
@@ -186,7 +186,7 @@
   <div class="section-label" data-i18n="how.fine.label">En petits caractères</div>
   <h2 id="how-fine-title" class="visually-hidden" data-i18n="how.fine.h2">En petits caractères</h2>
   <ul class="fine">
-    <li data-i18n="how.fine.1">Faire tourner la boucle coûte des tokens : les brouillons, le critic et le reviewer s'exécutent sur le modèle que vous payez déjà. Le README chiffre ce coût.</li>
+    <li data-i18n="how.fine.1">Faire tourner la boucle coûte des tokens : les brouillons, le critic et le reviewer s'exécutent sur l'abonnement que vous payez déjà. Le README chiffre ce coût.</li>
     <li data-i18n="how.fine.2">Dans Claude Code, le critic et le reviewer sont des agents distincts, au contexte neuf. Dans Codex, les rôles sont des skills.</li>
     <li data-i18n="how.fine.3">ProjectStore est un contexte de projet partagé et une manière de travailler. Ce n'est pas un orchestrateur d'agents : lancer les agents est le rôle de votre harness.</li>
   </ul>

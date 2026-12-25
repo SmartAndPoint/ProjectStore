@@ -16,11 +16,14 @@
 
 import * as term from "./term.mjs";
 import { createMenu, renderMenu, seg, SMALLEST } from "./menu.mjs";
-import { knownModels, readLive, effortSpec, effortLevels } from "./models.mjs";
+import { knownModels, readLive, effortSpec, effortLevels, rolePin } from "./models.mjs";
 import { loadHarness } from "./harness.mjs";
 import { readOverlayAt } from "./lib.mjs";
 
 const CLEAR = "-";
+
+// What a default's rows add where the harness's manifest pins a role's model.
+const pinWords = (h) => (h?.agent_translation?.role_pins ? " or a pin" : "");
 
 // What an effort row sets: the settings panel's first sentence for it.
 const EFFORT = "How long the agent thinks before it answers: a higher level is slower and costs more.";
@@ -270,6 +273,7 @@ function agentsGroup(f, id, list, catalogs, { menu, now, caps: c }) {
   const file = list[0]?.file || "";
   const own = (key) => (key === "agents.default" ? o.agents.default || null : o.agents.per_agent[key.slice(7)] || null);
   const items = [];
+  const orPin = pinWords(h);
   const defaultItem = () => items.find((x) => x.key === "agents.default");
   const defaultNow = () => {
     const d = defaultItem();
@@ -298,6 +302,8 @@ function agentsGroup(f, id, list, catalogs, { menu, now, caps: c }) {
       items.push(effortItem(h, display, id, s, name, isDefault, o, items, catalogs, { defaultNow, menu, now }));
       continue;
     }
+    // The role's pin in the manifest, which a default does not outrank.
+    const pinNow = () => (isDefault ? null : rolePin(h, name, catalogs[id]?.known || null));
     const item = {
       id: `${id}:${s.key}`,
       key: s.key,
@@ -310,6 +316,8 @@ function agentsGroup(f, id, list, catalogs, { menu, now, caps: c }) {
       display: (v) => {
         if (v) return v;
         if (isDefault) return "—";
+        const p = pinNow();
+        if (p) return `${p.model} (pinned)`;
         const d = defaultNow();
         return d ? `${d} (default)` : "frontmatter";
       },
@@ -318,13 +326,15 @@ function agentsGroup(f, id, list, catalogs, { menu, now, caps: c }) {
       const role = ROLE[name] || "A projectstore agent.";
       if (changed) return `${role} In the file: ${item.display(item.value)}. After the change: ${item.display(v)}.`;
       if (isDefault)
-        return `${role} ${v ? `Now: ${v}, for every agent without its own.` : "Now: not set, so each agent's frontmatter decides."}`;
+        return `${role} ${v ? `Now: ${v}, for every agent without its own${orPin}.` : "Now: not set, so each agent's frontmatter decides."}`;
       if (v) return `${role} Now: ${v}, its own.`;
+      const p = pinNow();
+      if (p) return `${role} Now: ${p.model}, pinned for this role in ${display}: the default does not move it.`;
       const d = defaultNow();
       return `${role} ${d ? `Now: ${d}, from default.` : "Now: its frontmatter decides."}`;
     };
     item.options = () =>
-      modelOptions(h, display, item, catalogs[id] || {}, { isDefault, defaultNow, menu, now, caps: c });
+      modelOptions(h, display, item, catalogs[id] || {}, { isDefault, defaultNow, pinNow, menu, now, caps: c });
     item.caption = () => caption(catalogs[id] || {}, now);
     item.textHint = `Type the model's name as ${display} spells it. A name that is not in the list is written with a warning, not refused.`;
     items.push(item);
@@ -332,7 +342,7 @@ function agentsGroup(f, id, list, catalogs, { menu, now, caps: c }) {
   return {
     title: `Agents · ${display}`,
     footer: file.split("/").pop(),
-    description: `Which model each projectstore agent runs on in ${display}${h?.agent_translation?.models?.spawn_takes === "id" ? `, in ${display}'s own model names` : ""}, and at what effort. A model or an effort set here goes to ${file}, which is committed, so it applies to everyone on this project. default covers every agent without one of its own.`,
+    description: `Which model each projectstore agent runs on in ${display}${h?.agent_translation?.models?.spawn_takes === "id" ? `, in ${display}'s own model names` : ""}, and at what effort. A model or an effort set here goes to ${file}, which is committed, so it applies to everyone on this project. default covers every agent without one of its own${orPin}.`,
     items,
   };
 }
@@ -343,12 +353,19 @@ function agentsGroup(f, id, list, catalogs, { menu, now, caps: c }) {
 // change waiting in the menu counted.
 function effortItem(h, display, id, s, name, isDefault, o, items, catalogs, { defaultNow, menu, now }) {
   const es = effortSpec(h);
+  const orPin = pinWords(h);
   const own = isDefault ? o.efforts.default || null : o.efforts.per_agent[name] || null;
   const eff = (it) => (it ? (menu?.() ? menu().eff(it) : it.value) : null);
   const modelItem = items.find((x) => x.key === (isDefault ? "agents.default" : `agents.${name}`));
   const defaultEffortItem = () => items.find((x) => x.key === "agents.default.effort");
-  // The model this agent will run on: its own, else the default's.
-  const runModel = () => eff(modelItem) || (isDefault ? null : defaultNow()) || null;
+  // The role's pin, while the agent runs on the pin's model: its effort goes
+  // with that model.
+  const pinNow = () => {
+    const p = isDefault ? null : rolePin(h, name, catalogs[id]?.known || null);
+    return p && (eff(modelItem) || p.model) === p.model ? p : null;
+  };
+  // The model this agent will run on: its own, else its pin, else the default's.
+  const runModel = () => eff(modelItem) || pinNow()?.model || (isDefault ? null : defaultNow()) || null;
   const defaultEffortNow = () => (isDefault ? null : eff(defaultEffortItem()));
   const levelsNow = () => effortLevels(h, runModel(), catalogs[id]?.known || null);
   // What runs when nothing is configured: the frontmatter's level, or, where
@@ -374,6 +391,8 @@ function effortItem(h, display, id, s, name, isDefault, o, items, catalogs, { de
     tag: own ? (isDefault ? SOURCE.overlay : SOURCE.per_agent) : isDefault ? SOURCE.default : "",
     display: (v) => {
       if (v) return v;
+      const p = pinNow()?.effort;
+      if (p) return `${p} (pinned)`;
       const d = defaultEffortNow();
       return d ? `${d} (default)` : unsetText();
     },
@@ -381,13 +400,26 @@ function effortItem(h, display, id, s, name, isDefault, o, items, catalogs, { de
   item.describe = (v, changed) => {
     if (changed) return `${EFFORT} In the file: ${item.display(item.value)}. After the change: ${item.display(v)}.`;
     if (isDefault)
-      return `${EFFORT} ${v ? `Now: ${v}, for every agent without its own.` : `Now: not set, so ${unsetMeaning}.`}`;
+      return `${EFFORT} ${v ? `Now: ${v}, for every agent without its own${orPin}.` : `Now: not set, so ${unsetMeaning}.`}`;
     if (v) return `${EFFORT} Now: ${v}, its own.`;
+    const p = pinNow();
+    if (p?.effort) return `${EFFORT} Now: ${p.effort}, pinned for this role with ${p.model}.`;
     const d = defaultEffortNow();
     return `${EFFORT} ${d ? `Now: ${d}, from default.` : `Now: ${item.display(null)}.`}`;
   };
   item.options = () =>
-    effortOptions(es, display, item, name, isDefault, levelsNow(), runModel(), defaultEffortNow(), menu);
+    effortOptions(
+      es,
+      display,
+      item,
+      name,
+      isDefault,
+      levelsNow(),
+      runModel(),
+      defaultEffortNow(),
+      menu,
+      pinNow()?.effort,
+    );
   item.caption = () => {
     const l = levelsNow();
     if (!l) return null;
@@ -403,7 +435,7 @@ function effortItem(h, display, id, s, name, isDefault, o, items, catalogs, { de
 // An effort row's values: the levels, the value in the file when the list
 // lacks it, then the way back to the default. No free text and no refresh:
 // the levels come with the model list, whose frame refreshes it.
-function effortOptions(es, display, item, name, isDefault, levels, model, d, menu) {
+function effortOptions(es, display, item, name, isDefault, levels, model, d, menu, pinned) {
   const opts = (levels?.levels || []).map((l, i) => ({
     value: l.id,
     label: l.id,
@@ -442,12 +474,14 @@ function effortOptions(es, display, item, name, isDefault, levels, model, d, men
         }
       : {
           value: null,
-          label: "use the default",
+          label: pinned ? "use its pin" : "use the default",
           kind: "value",
           section: "",
-          description: d
-            ? `Drops ${name}'s own effort: it runs at the default, ${d}.`
-            : `Drops ${name}'s own effort: it runs at ${meaning}.`,
+          description: pinned
+            ? `Drops ${name}'s own effort: it runs at ${pinned}, pinned for this role.`
+            : d
+              ? `Drops ${name}'s own effort: it runs at the default, ${d}.`
+              : `Drops ${name}'s own effort: it runs at ${meaning}.`,
         },
   );
   return opts;
@@ -470,7 +504,7 @@ function caption(cat, now) {
 // A model setting's values (the ADR's decisions 1 and 5): the list, the
 // value in the file when the list lacks it, then "type a name…", "refresh
 // the list" and the way back to the default.
-function modelOptions(h, display, item, cat, { isDefault, defaultNow, menu, now, caps: c }) {
+function modelOptions(h, display, item, cat, { isDefault, defaultNow, pinNow, menu, now, caps: c }) {
   const k = cat.known;
   const opts = [];
   const source = k?.source || "";
@@ -542,22 +576,30 @@ function modelOptions(h, display, item, cat, { isDefault, defaultNow, menu, now,
             : `Asks ${liveSource} for its list now.${k.at ? ` Last checked ${checkedWhen(k.at, now())}.` : ""} A list is kept for a day, so opening it never waits on the network.`,
     });
   const d = defaultNow();
+  const p = pinNow();
   opts.push(
-    isDefault
+    p
       ? {
           value: null,
-          label: "use frontmatter",
+          label: "use its pin",
           kind: "value",
-          description: "Drops the default: each agent without a model of its own runs on its frontmatter's model.",
+          description: `Drops ${item.label}'s own model: it runs on ${p.model}, pinned for this role in ${display}.`,
         }
-      : {
-          value: null,
-          label: "use the default",
-          kind: "value",
-          description: d
-            ? `Drops ${item.label}'s own model: it runs on the default, ${d}.`
-            : `Drops ${item.label}'s own model: it runs on its frontmatter's model.`,
-        },
+      : isDefault
+        ? {
+            value: null,
+            label: "use frontmatter",
+            kind: "value",
+            description: "Drops the default: each agent without a model of its own runs on its frontmatter's model.",
+          }
+        : {
+            value: null,
+            label: "use the default",
+            kind: "value",
+            description: d
+              ? `Drops ${item.label}'s own model: it runs on the default, ${d}.`
+              : `Drops ${item.label}'s own model: it runs on its frontmatter's model.`,
+          },
   );
   return opts;
 }

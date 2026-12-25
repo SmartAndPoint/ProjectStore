@@ -257,7 +257,7 @@ Because the shared state is files plus a read-only API, roles can sit on differe
 
 Five of the six are read-only. The clerk is the only write-capable one, it never composes content, never decides whether or where to write, and never interacts with the user. Content and the approval gate never delegate: the session's main agent — the one holding the conversation — composes every artifact and answers for it at the gate.
 
-The default models are Claude Code's. In Codex each role is a skill of the same name that asks Codex to start the role, such as `$projectstore-critic` for the critic; it uses the session's model unless one is configured.
+The default models are Claude Code's. In Codex each role is a skill of the same name that asks Codex to start the role, such as `$projectstore-critic` for the critic; the critic has a model of its own, and the others use the session's model unless one is configured.
 
 ## 7. Command reference
 

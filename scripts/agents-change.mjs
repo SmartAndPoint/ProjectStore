@@ -4,12 +4,15 @@
 // behave the same whichever verb asks. The gate stays the caller's.
 import { readOverlayAt, writeOverlayAt } from "./lib.mjs";
 import { harnessForOverlay } from "./harness.mjs";
+import { rolePin, resolveRole } from "./model-spec.mjs";
 
 // What a change would write. `before` is readOverlayAt's read; `roster` the
 // layout's agent names (null when no layout loads); `agents` the
 // `<name>=<model>` specs; `defaultEffort` and `efforts` (`<name>=<level>`)
 // the same for effort (the effort ADR, decision 8). A malformed spec or a name
-// outside the roster comes back as `usage`, with nothing planned.
+// outside the roster comes back as `usage`, with nothing planned. `known` is
+// what the harness's own model list says (models.mjs), for the roles its
+// manifest pins; `heldPins` names those that stay on, or go back to, their pin.
 export function planAgentsChange({
   before,
   harness,
@@ -20,6 +23,7 @@ export function planAgentsChange({
   defaultEffort,
   efforts = [],
   reset = false,
+  known = null,
 }) {
   // --reset empties the block first; --default and --agent then apply on top of
   // the emptied block — "reset, then set" is one call, and nothing given is
@@ -105,10 +109,29 @@ export function planAgentsChange({
     `agents configure — ${harness} — ${before.path}`,
     `  default: ${before.agents.default || "—"} → ${next.default || "—"}`,
   ];
+  // A role on its manifest's pin does not follow a default this run sets, and a
+  // run that clears its own model puts it back on the pin: say so, or the
+  // preview reads as if the role took the default.
+  const manifest = harnessForOverlay(harness);
+  const heldPins = {};
+  for (const n of Object.keys(manifest?.agent_translation?.role_pins || {})) {
+    const pin = next.per_agent[n] || (roster && !roster.includes(n)) ? null : rolePin(manifest, n, known);
+    if (!pin) continue;
+    const r = resolveRole({ agents: next, efforts: nextEfforts }, n, pin);
+    const model = Boolean(next.default) && next.default !== before.agents.default;
+    const effort =
+      r.effort_source === "role_pin" && Boolean(nextEfforts.default) && nextEfforts.default !== beforeEfforts.default;
+    const back = Boolean(before.agents.per_agent[n]);
+    if (model || effort || back) heldPins[n] = { model: r.model, effort: r.effort, on: { model, effort, back } };
+  }
   const names = new Set([...Object.keys(before.agents.per_agent), ...Object.keys(next.per_agent)]);
   for (const n of [...names].sort())
     preview.push(
       `  ${n}: ${before.agents.per_agent[n] || "—"} → ${next.per_agent[n] || "—"}${pinnedClerk && n === "clerk" ? " (pinned: the clerk stays cheap under a strong default)" : ""}`,
+    );
+  for (const [n, p] of Object.entries(heldPins))
+    preview.push(
+      `  ${n}: runs on ${p.model}${p.effort ? ` at ${p.effort}` : ""}, its pin on ${harness}; --agent ${n}=<model> names another`,
     );
   // Silence here would read as "the clerk is fine", and it is not: it takes the
   // strong default, which is the one thing ADR-008 says must not happen to it.
@@ -127,7 +150,7 @@ export function planAgentsChange({
     );
   if (dropped.length)
     preview.push(`  drops from the agents block (an overlay carries only models and efforts): ${dropped.join(", ")}`);
-  return { next, nextEfforts, pinnedClerk, pinnedClerkEffort, clerkPinUnavailable, dropped, same, preview };
+  return { next, nextEfforts, pinnedClerk, pinnedClerkEffort, clerkPinUnavailable, heldPins, dropped, same, preview };
 }
 
 // Writes a planned change through the overlay's one writer and reads it back.

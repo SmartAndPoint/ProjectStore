@@ -62,7 +62,7 @@ and report each item's `state` from `result.items[]` — the bin wraps the plan 
   names vs the layout roster.
 - Model: run `node "${CLAUDE_PLUGIN_ROOT}/bin/projectstore.mjs" agents show --json --project "${CLAUDE_PROJECT_DIR}"`
   and report `result.resolved` — per roster agent, the model the verb would
-  pass and its `source` (`per_agent`, `default`, or `null`: the agent's own
+  pass and its `source` (`per_agent`, `role_pin`, `default`, or `null`: the agent's own
   frontmatter), and the effort with its `effort_source` the same way, resolved by the verb over the active harness's overlay
   (`result.path`) so nothing here re-derives it; `result.unknown` (configured
   names no roster agent carries — nothing runs under them), `result.rejected`
@@ -167,12 +167,19 @@ node "${CLAUDE_PLUGIN_ROOT}/bin/projectstore.mjs" agents model <name> --json --p
 and passes `result.model` as the spawn's model parameter — `null` means pass
 nothing, the agent's own frontmatter decides — and `result.effort` as its
 effort parameter when it is not `null` and the spawn offers one. The verb applies
-`agents.per_agent.<name>.model ?? agents.default.model ?? null` (and the same
-two terms for `effort`) over
+`agents.per_agent.<name>.model ?? <the role's pin> ?? agents.default.model ?? null` (and the same
+terms for `effort`, the pin's effort going with the pin's model) over
 `<project>/.projectstore/harness/<harness>.json` (the active harness's
 overlay); besides the agents block itself (harness-neutral prose with no bin
 to call — it states the rule as a file read, deliberately), nothing else
 restates that rule. Never guess a model.
+
+**A role's pin** is a model, and its effort, that a harness's manifest names for one
+role because that harness's role files carry no model of their own. A default
+does not move a pinned role; naming a model for the role does. The pin is
+dropped when the harness's own model list is known and does not hold the model;
+`result.pin_dropped` then names it and the list's date.
+`agents show` says which role runs on one (`source: role_pin`).
 
 `agents.default` is optional and often absent (a per-agent-only config is normal);
 the resolution must tolerate that, and so must an effort set without a model.

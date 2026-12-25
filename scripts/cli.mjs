@@ -34,7 +34,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import * as term from "./term.mjs";
-import { harnessIds, packageCommand, hostSessionId } from "./harness.mjs";
+import { harnessIds, harnessForOverlay, packageCommand, hostSessionId } from "./harness.mjs";
 import {
   readConfigAt,
   readOverlayAt,
@@ -63,6 +63,7 @@ import {
 } from "./binding.mjs";
 import { planScaffold, applyScaffold, scaffoldResult, renderScaffoldPlan } from "./scaffold.mjs";
 import { planAgentsChange, applyAgentsChange } from "./agents-change.mjs";
+import { droppedPin } from "./model-spec.mjs";
 import {
   planBand,
   applyBand,
@@ -268,19 +269,28 @@ async function runAgents(ctx) {
   };
   const cfg = readConfigAt(project);
   const roster = layoutRoster(cfg);
+  // The harness's own list, read only where its manifest pins a role: a pin
+  // that list lacks is dropped (the layout spec, contract 3).
+  const manifest = harnessForOverlay(harness);
+  const pinned = Object.keys(manifest?.agent_translation?.role_pins || {});
+  const known = pinned.length ? (await import("./models.mjs")).knownModels(manifest, { env }) : null;
+  const lostPin = (name) => droppedPin(manifest, name, known);
+  const droppedText = (d) =>
+    d ? `; its pin ${d.model} is not in ${manifest.display_name || harness}'s list of ${d.list_at.slice(0, 10)}` : "";
+  const from = (source) => (source === "role_pin" ? `the role's pin on ${manifest.display_name || harness}` : source);
   if (sub === "model") {
     const name = positionals[1];
     if (!name) return usage("agents model takes the agent's bare name (critic, planner, …)");
-    const r = resolveAgentModel(project, name, { harness });
-    const e = resolveAgentEffort(project, name, { harness });
+    const r = resolveAgentModel(project, name, { harness, known });
+    const e = resolveAgentEffort(project, name, { harness, known });
     // The effort clause only when one resolves, so the line reads as it did
     // for an overlay of models alone.
-    const effortText = e.effort ? `; effort ${e.effort} (${e.source})` : "";
+    const effortText = e.effort ? `; effort ${e.effort} (${from(e.source)})` : "";
     return emit(
       "agents model",
       true,
-      { ...r, effort: e.effort, effort_source: e.source },
-      `${name}: ${r.model ? `${r.model} (${r.source}, ${r.overlay})` : "no model configured — the agent's frontmatter decides"}${effortText}\n`,
+      { ...r, effort: e.effort, effort_source: e.source, pin_dropped: r.source === "per_agent" ? null : lostPin(name) },
+      `${name}: ${r.model ? `${r.model} (${r.source === "role_pin" ? from(r.source) : `${r.source}, ${r.overlay}`})` : "no model configured — the agent's frontmatter decides"}${effortText}${r.source === "per_agent" ? "" : droppedText(lostPin(name))}\n`,
     );
   }
   const before = readOverlayAt(project, harness);
@@ -291,11 +301,11 @@ async function runAgents(ctx) {
     const configured = [
       ...new Set([...Object.keys(before.agents.per_agent), ...Object.keys(before.efforts.per_agent)]),
     ];
-    const names = [...new Set([...(roster || []), ...configured])].sort();
+    const names = [...new Set([...(roster || pinned), ...configured])].sort();
     const resolved = Object.fromEntries(
       names.map((n) => {
-        const r = resolveAgentModel(project, n, { harness });
-        const e = resolveAgentEffort(project, n, { harness });
+        const r = resolveAgentModel(project, n, { harness, known });
+        const e = resolveAgentEffort(project, n, { harness, known });
         return [n, { model: r.model, source: r.source, effort: e.effort, effort_source: e.source }];
       }),
     );
@@ -306,10 +316,11 @@ async function runAgents(ctx) {
     if (before.unparseable) lines.push("  not valid JSON");
     if (before.agents.default) lines.push(`  default: ${before.agents.default}`);
     if (before.efforts.default) lines.push(`  default effort: ${before.efforts.default}`);
-    const effortOf = (n) => (resolved[n].effort ? `, effort ${resolved[n].effort} (${resolved[n].effort_source})` : "");
+    const effortOf = (n) =>
+      resolved[n].effort ? `, effort ${resolved[n].effort} (${from(resolved[n].effort_source)})` : "";
     for (const n of names)
       lines.push(
-        `  ${n}: ${resolved[n].model ? `${resolved[n].model} (${resolved[n].source})` : "— (the agent's frontmatter)"}${effortOf(n)}${unknown.includes(n) ? " — not in the roster: nothing runs under this name" : ""}`,
+        `  ${n}: ${resolved[n].model ? `${resolved[n].model} (${from(resolved[n].source)})` : "— (the agent's frontmatter)"}${effortOf(n)}${resolved[n].source === "per_agent" ? "" : droppedText(lostPin(n))}${unknown.includes(n) ? " — not in the roster: nothing runs under this name" : ""}`,
       );
     if (before.rejected.length) lines.push(`  ignored (not an overlay key): ${before.rejected.join(", ")}`);
     if (inBinding) lines.push("  the binding still carries an agents block — a pre-0.28 leftover; run upgrade");
@@ -354,6 +365,7 @@ async function runAgents(ctx) {
     defaultModel: values.default,
     agents: values.agent || [],
     reset: Boolean(values.reset),
+    known,
   });
   if (change.usage) return usage(change.usage);
   const { next, pinnedClerk, clerkPinUnavailable, dropped, same, preview } = change;

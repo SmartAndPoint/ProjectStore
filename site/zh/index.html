@@ -102,7 +102,7 @@
         <tr class="from"><td><b data-i18n="cmp.mem.1">智能体记忆</b><small data-i18n="cmp.mem.ex">Mem0、claude-mem、Claude Code 自动记忆</small><small data-i18n="cmp.mem.2">范围：一个智能体或一台机器</small></td><td data-i18n="cmp.mem.3">模型自己从对话中记住的事实</td><td data-i18n="cmp.mem.4">没有定义：记忆只起提醒作用</td><td data-i18n="cmp.mem.5">无需操作：智能体自己记住你的习惯和你的环境</td><td data-i18n="cmp.mem.6">它自己写入，不经你批准；只属于一个智能体或一台机器；过时的内容被悄悄丢掉，而不是连同理由一起被替换</td></tr>
         <tr class="from"><td><b>SDD</b><small>spec-driven development</small><small data-i18n="cmp.sdd.2">范围：一个功能</small></td><td data-i18n="cmp.sdd.3">一份规格说明：先写它该怎么运作，再写代码。例如 GitHub Spec Kit</td><td data-i18n="cmp.sdd.4">代码与规格说明一致</td><td data-i18n="cmp.sdd.5">先想后写：“怎么做”写在代码之前</td><td data-i18n="cmp.sdd.6">一份规格说明只覆盖一个功能：项目的决策和功能之间的联系都在它之外</td></tr>
         <tr class="from"><td><b>PDD</b><small>proof-driven development</small><small data-i18n="cmp.pdd.2">范围：一次改动</small></td><td data-i18n="cmp.pdd.3">证明：每次改动都附带它能用的证据</td><td data-i18n="cmp.pdd.4">有一个测试、一次命令运行或一行代码</td><td data-i18n="cmp.pdd.5">“完成”由测试或命令证明，而不是靠智能体的一句话</td><td data-i18n="cmp.pdd.6">它证明代码能用，而不是证明做对了东西：没有规格说明和计划，就没有可以对照检查的依据</td></tr>
-        <tr class="us"><td><b>ProjectStore</b><small data-i18n="cmp.ps.2">范围：整个项目</small></td><td data-i18n="cmp.ps.3">项目的决策、规格说明、story 和计划都在 git 中，彼此关联，也与代码关联</td><td data-i18n="cmp.ps.4">reviewer 在每条验收标准下都找到了证据</td><td data-i18n="cmp.ps.5">四者兼得：你自己的话、项目的记忆、代码之前的规格说明和计划、代码之后的证明 — 面向整个项目、多个会话、多个人和多个智能体</td><td data-i18n="cmp.ps.6">运行这个循环要消耗 token：草稿、critic 和 reviewer 都使用你已经在付费的模型</td></tr>
+        <tr class="us"><td><b>ProjectStore</b><small data-i18n="cmp.ps.2">范围：整个项目</small></td><td data-i18n="cmp.ps.3">项目的决策、规格说明、story 和计划都在 git 中，彼此关联，也与代码关联</td><td data-i18n="cmp.ps.4">reviewer 在每条验收标准下都找到了证据</td><td data-i18n="cmp.ps.5">四者兼得：你自己的话、项目的记忆、代码之前的规格说明和计划、代码之后的证明 — 面向整个项目、多个会话、多个人和多个智能体</td><td data-i18n="cmp.ps.6">运行这个循环要消耗 token：草稿、critic 和 reviewer 都使用你已经在付费的套餐</td></tr>
         </tbody>
       </table>
     </div>
@@ -290,7 +290,7 @@
     <article class="agent"><span class="role">archaeologist</span><span class="rw" data-i18n="agents.span.8">只读 · 只提建议</span><p data-i18n="agents.td.13">绑定已有代码库之后运行一次</p><p class="c-hi" data-i18n="agents.td.14">从代码、配置文件和 git 历史中找出没人写下来的决策，并附上证据，建议为它们补写 ADR。</p><span class="rw" data-i18n="agents.td.15">opus · max</span></article>
     <article class="agent"><span class="role acc">clerk</span><span class="rw" data-i18n="agents.span.9">写入 · 在你说“是”之后</span><p data-i18n="agents.td.16">只在命令流程内，只在你说“是”之后</p><p class="c-hi" data-i18n="agents.td.17">原样保存你批准的内容，不多一字。然后重建看板并运行检查。不自行撰写任何内容，也不提任何问题。</p><span class="rw" data-i18n="agents.td.18">sonnet · max</span></article>
   </div>
-  <p class="note"><span data-i18n="agents.p.10">默认模型针对的是 Claude Code。在 Codex 中，每个角色都是一个同名 skill，它会请求 Codex 启动该角色，例如 <code>$projectstore-critic</code> 对应 critic 角色；除非你另行设置，它使用会话的模型。</span></p>
+  <p class="note"><span data-i18n="agents.p.10">默认模型针对的是 Claude Code。在 Codex 中，每个角色都是一个同名 skill，它会请求 Codex 启动该角色，例如 <code>$projectstore-critic</code> 对应 critic 角色；critic 有自己的模型，除非你另行设置，其他角色使用会话的模型。</span></p>
 </section>
 <section class="sec" id="mechanisms" aria-labelledby="how-mech-title">
   <div class="section-label" data-i18n="how.mech.label">防护</div>
@@ -336,7 +336,7 @@
   <div class="section-label" data-i18n="how.fine.label">细则</div>
   <h2 id="how-fine-title" class="visually-hidden" data-i18n="how.fine.h2">细则</h2>
   <ul class="fine">
-    <li data-i18n="how.fine.1">运行这个循环会消耗 token：草稿、critic 和 reviewer 都使用你已经在付费的模型。README 对此有实测数据。</li>
+    <li data-i18n="how.fine.1">运行这个循环会消耗 token：草稿、critic 和 reviewer 都使用你已经在付费的套餐。README 对此有实测数据。</li>
     <li data-i18n="how.fine.2">在 Claude Code 中，critic 和 reviewer 是上下文全新的独立智能体。在 Codex 中，这些角色是 skill。</li>
     <li data-i18n="how.fine.3">ProjectStore 是共享的项目上下文，也是一种工作方式。它不是智能体编排器：启动智能体是你的 harness 的职责。</li>
   </ul>

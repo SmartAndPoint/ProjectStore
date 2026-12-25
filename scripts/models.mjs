@@ -43,12 +43,12 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { cachePaths, harnessHome, whichOnPath } from "./harness.mjs";
 import { writeFileAtomic } from "./lib.mjs";
-import { modelSpec, effortSpec } from "./model-spec.mjs";
+import { modelSpec, effortSpec, rolePin, droppedPin, resolveRole, rolePinsProblem } from "./model-spec.mjs";
 
-// The two block readers live in model-spec.mjs, which imports nothing, so a
+// The block readers live in model-spec.mjs, which imports nothing, so a
 // hook's imports reach them without reaching this file's subprocess.
 // Re-exported: every caller that reads the catalog too keeps one import.
-export { modelSpec, effortSpec };
+export { modelSpec, effortSpec, rolePin, droppedPin, resolveRole, rolePinsProblem };
 
 // A known list is fresh for a day (decision 3); a live read is bounded by 3 s.
 export const FRESH_MS = 24 * 60 * 60 * 1000;

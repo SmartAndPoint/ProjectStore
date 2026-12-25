@@ -118,6 +118,7 @@ import {
   childEnv,
   sourceHarness,
   loadHarness,
+  overlayId,
   detectHarnesses,
   identifiedHarnessId,
   configPath as harnessConfigPath,
@@ -993,6 +994,13 @@ export async function checkHarnessSurfaces(
   return out;
 }
 
+// What a harness's agents run on where no overlay is read: a role its manifest
+// pins runs on the pin.
+function unconfiguredModels(m) {
+  const pins = Object.entries(m?.agent_translation?.role_pins || {});
+  return `their frontmatter models${pins.map(([n, p]) => `, ${n} on ${p.model}`).join("")}`;
+}
+
 // The harness overlay (layout spec, contracts 2–4): a key the allowlist
 // rejects is an issue naming key and file; a binding still carrying an
 // agents block is a pre-0.28 leftover the migration moves; an overlay that
@@ -1007,7 +1015,7 @@ export function checkOverlays(cfg, proj, { root = pluginRoot(), home = homedir()
         "install",
         "issue",
         "overlay-unparseable",
-        `${where} is not valid JSON — the agents run on their frontmatter models until it is fixed.`,
+        `${where} is not valid JSON — the agents run on ${unconfiguredModels(harnessForOverlay(overlayId()))} until it is fixed.`,
         where,
       ),
     );
@@ -1075,7 +1083,7 @@ export function checkOverlays(cfg, proj, { root = pluginRoot(), home = homedir()
             "info",
             "overlay-absent",
             `This project is used from ${id} too, and ${relative(proj, o.path)} does not exist — ` +
-              `its agents run on their frontmatter models (${configured.map((c) => c.id).join(", ")} ` +
+              `its agents run on ${unconfiguredModels(loadHarness(id))} (${configured.map((c) => c.id).join(", ")} ` +
               `${configured.length > 1 ? "have" : "has"} an overlay; a model name is harness-specific, so nothing carries over). ` +
               `Configure it: ${commandForm("agents", { args: `configure --harness ${id}` })}.`,
             relative(proj, o.path),
